@@ -49,12 +49,6 @@ body,
   overflow: hidden;
 }
 
-html[data-widget='true'],
-html[data-widget='true'] body,
-html[data-widget='true'] #root {
-  background: transparent !important;
-}
-
 /* macOS titlebar drag helpers */
 .titlebar-drag {
   -webkit-app-region: drag;

@@ -27,18 +27,7 @@ import type {
   Reminder,
   Snapshot,
   SnapshotPayload,
-  WidgetId,
-  WidgetInstanceState,
 } from '../shared/types';
-
-export const DEFAULT_WIDGETS: Record<WidgetId, WidgetInstanceState> = {
-  'goal-compass': { id: 'goal-compass', open: false, alwaysOnTop: true, width: 320, height: 340 },
-  'today-tasks': { id: 'today-tasks', open: false, alwaysOnTop: true, width: 320, height: 380 },
-  'mini-mandala': { id: 'mini-mandala', open: false, alwaysOnTop: false, width: 370, height: 390 },
-  'streak-pulse': { id: 'streak-pulse', open: false, alwaysOnTop: false, width: 340, height: 260 },
-  'next-reminders': { id: 'next-reminders', open: false, alwaysOnTop: true, width: 310, height: 270 },
-  'micro-journal': { id: 'micro-journal', open: false, alwaysOnTop: false, width: 350, height: 320 },
-};
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'washi-cream',
@@ -58,7 +47,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fontScale: 'comfortable',
   activeChartId: null,
   picturesDir: '',
-  widgets: DEFAULT_WIDGETS,
 };
 
 const ENCRYPTED_MAGIC = Buffer.from('YOUMMBENC1'); // 10 bytes
@@ -976,22 +964,10 @@ export class YouDatabase {
 
   public getSettings(): AppSettings {
     const rows = this.db.prepare('SELECT key, value FROM settings').all() as Array<{ key: string; value: string }>;
-    const merged: Record<string, any> = {
-      ...DEFAULT_SETTINGS,
-      widgets: { ...DEFAULT_WIDGETS },
-    };
+    const merged: Record<string, any> = { ...DEFAULT_SETTINGS };
     for (const row of rows) {
       try {
-        const val = JSON.parse(row.value);
-        if (row.key === 'widgets' && val && typeof val === 'object') {
-          const nextWidgets: Record<string, WidgetInstanceState> = {};
-          for (const wid of Object.keys(DEFAULT_WIDGETS) as WidgetId[]) {
-            nextWidgets[wid] = { ...DEFAULT_WIDGETS[wid], ...(val[wid] || {}), id: wid };
-          }
-          merged.widgets = nextWidgets;
-        } else {
-          merged[row.key] = val;
-        }
+        merged[row.key] = JSON.parse(row.value);
       } catch {
         merged[row.key] = row.value;
       }

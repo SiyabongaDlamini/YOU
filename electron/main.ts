@@ -11,7 +11,7 @@ import {
 } from 'electron';
 import fs from 'fs';
 import path from 'path';
-import type { RecentDatabaseEntry, WidgetId } from '../shared/types';
+import type { RecentDatabaseEntry } from '../shared/types';
 import {
   brainstormActionsWithProvider,
   listProviderModels,
@@ -22,13 +22,11 @@ import {
 import { YouDatabase } from './database';
 import { registerMacWidgetExtension, syncNativeMacWidgets } from './macWidgetSync';
 import { ReminderScheduler } from './notifications';
-import { WidgetManager } from './widgets';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let db: YouDatabase;
 let scheduler: ReminderScheduler;
-let widgetManager: WidgetManager;
 let isQuitting = false;
 let pendingOpenFilePath: string | null = null;
 
@@ -128,7 +126,6 @@ function getResourcePath(fileName: string): string {
 
 function notifyAllWorkspaceChanged(): void {
   refreshTrayMenu();
-  widgetManager?.broadcastWorkspaceUpdated();
   if (db) {
     syncNativeMacWidgets(db, getResourcePath('you-widget-reload'));
   }
@@ -146,7 +143,6 @@ function switchDatabase(nextFilePath: string): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('you:db-switched', db.getDatabaseInfo());
   }
-  widgetManager?.broadcastWorkspaceUpdated();
   syncNativeMacWidgets(db, getResourcePath('you-widget-reload'));
 }
 
@@ -190,13 +186,6 @@ function refreshTrayMenu(): void {
         click: () => {
           showAndFocusWindow();
           mainWindow?.webContents.send('you:navigate-tab', 'today');
-        },
-      },
-      {
-        label: 'Desktop Widgets',
-        click: () => {
-          showAndFocusWindow();
-          mainWindow?.webContents.send('you:navigate-tab', 'widgets');
         },
       },
       {
@@ -791,32 +780,6 @@ function registerIpcHandlers(): void {
     }
   );
 
-  // Desktop Widgets + Native macOS WidgetKit Sync
-  ipcMain.handle('widgets:list', () => widgetManager.getStates());
-  ipcMain.handle('widgets:open', (_e, widgetId: WidgetId) => widgetManager.openWidget(widgetId));
-  ipcMain.handle('widgets:close', (_e, widgetId: WidgetId) => widgetManager.closeWidget(widgetId));
-  ipcMain.handle('widgets:close-all', () => widgetManager.closeAllWidgets());
-  ipcMain.handle('widgets:set-top', (_e, widgetId: WidgetId, alwaysOnTop: boolean) =>
-    widgetManager.setAlwaysOnTop(widgetId, alwaysOnTop)
-  );
-  ipcMain.handle('widgets:sync-native', async () => {
-    syncNativeMacWidgets(db, getResourcePath('you-widget-reload'));
-    if (process.platform === 'darwin' && app.isPackaged) {
-      const appBundle = path.resolve(app.getPath('exe'), '../../..');
-      return registerMacWidgetExtension(appBundle);
-    }
-    return { ok: true };
-  });
-  ipcMain.handle('app:focus-main', (_e, tab?: string, cellId?: number) => {
-    showAndFocusWindow();
-    if (tab && mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('you:navigate-tab', tab);
-    }
-    if (typeof cellId === 'number' && mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('you:focus-cell', cellId);
-    }
-  });
-
   ipcMain.handle('app:open-external', async (_e, url: string) => {
     if (url.startsWith('https://') || url.startsWith('http://')) {
       await shell.openExternal(url);
@@ -889,18 +852,10 @@ if (!gotLock) {
     );
     scheduler.start();
 
-    widgetManager = new WidgetManager(
-      () => db,
-      () => mainWindow,
-      isDev,
-      process.env.VITE_DEV_SERVER_URL
-    );
-
     registerIpcHandlers();
     createApplicationMenu();
     createTray();
     createMainWindow();
-    widgetManager.restoreSavedWidgets();
     syncNativeMacWidgets(db, getResourcePath('you-widget-reload'));
     if (process.platform === 'darwin' && app.isPackaged) {
       const appBundle = path.resolve(app.getPath('exe'), '../../..');
@@ -915,7 +870,6 @@ if (!gotLock) {
   app.on('before-quit', () => {
     isQuitting = true;
     scheduler?.stop();
-    widgetManager?.destroyAllForQuit();
     db?.close();
   });
 

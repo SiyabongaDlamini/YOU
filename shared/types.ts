@@ -124,24 +124,6 @@ export type VoiceEngineId =
   | 'groq-whisper'
   | 'custom-whisper';
 
-export type WidgetId =
-  | 'goal-compass'
-  | 'today-tasks'
-  | 'mini-mandala'
-  | 'streak-pulse'
-  | 'next-reminders'
-  | 'micro-journal';
-
-export interface WidgetInstanceState {
-  id: WidgetId;
-  open: boolean;
-  alwaysOnTop: boolean;
-  x?: number;
-  y?: number;
-  width?: number;
-  height?: number;
-}
-
 export interface AppSettings {
   theme: PaperThemeId;
   paperGrain: number; // 0..100
@@ -160,7 +142,6 @@ export interface AppSettings {
   fontScale: 'compact' | 'comfortable' | 'large';
   activeChartId: number | null;
   picturesDir: string;
-  widgets: Record<WidgetId, WidgetInstanceState>;
 }
 
 export interface AgentActionResult {
@@ -345,21 +326,9 @@ export interface YouApi {
     existingActions: string[];
   }) => Promise<{ ok: boolean; actions?: string[]; error?: string }>;
 
-  // Desktop Widgets
-  listWidgetStates: () => Promise<Record<WidgetId, WidgetInstanceState>>;
-  openWidget: (widgetId: WidgetId) => Promise<WidgetInstanceState>;
-  closeWidget: (widgetId: WidgetId) => Promise<void>;
-  closeAllWidgets: () => Promise<void>;
-  setWidgetAlwaysOnTop: (widgetId: WidgetId, alwaysOnTop: boolean) => Promise<WidgetInstanceState>;
-  syncNativeMacWidgets: () => Promise<{ ok: boolean; error?: string }>;
-  focusMainWindow: (tab?: string, cellId?: number) => Promise<void>;
-
   // External links & App events
   openExternalUrl: (url: string) => Promise<void>;
   onDatabaseSwitched: (cb: (info: DatabaseInfo) => void) => () => void;
   onNotificationClicked: (cb: (event: ReminderNotificationEvent) => void) => () => void;
   onNavigateTab: (cb: (tab: string) => void) => () => void;
-  onWorkspaceUpdated: (cb: () => void) => () => void;
-  onWidgetStatesChanged: (cb: (states: Record<WidgetId, WidgetInstanceState>) => void) => () => void;
-  onFocusCell: (cb: (cellId: number) => void) => () => void;
 }
