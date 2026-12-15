@@ -1,0 +1,58 @@
+name: Release YOU Desktop Installers (macOS, Windows, Linux)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform_flags: --mac dmg --arm64 --x64
+          - os: windows-latest
+            platform_flags: --win nsis --x64
+          - os: ubuntu-latest
+            platform_flags: --linux AppImage deb --x64
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Compile universal macOS native speech helper
+        if: runner.os == 'macOS'
+        run: |
+          swiftc -O -target arm64-apple-macosx12.0 -framework Speech -framework Foundation native/you-speech.swift -o build/you-speech-arm64
+          swiftc -O -target x86_64-apple-macosx12.0 -framework Speech -framework Foundation native/you-speech.swift -o build/you-speech-x64
+          lipo -create build/you-speech-arm64 build/you-speech-x64 -output build/you-speech
+          chmod +x build/you-speech
+          rm -f build/you-speech-arm64 build/you-speech-x64
+
+      - name: Typecheck & build app
+        run: |
+          npm run typecheck
+          npm run build
+
+      - name: Package & publish desktop installers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder ${{ matrix.platform_flags }} --publish always

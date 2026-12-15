@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-electron/
+release/
+build/you-speech
+*.mmb
+*.mmb-wal
+*.mmb-shm
+*.mmb.enc
+.DS_Store

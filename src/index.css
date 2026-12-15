@@ -1,0 +1,167 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --desk-bg: #eae3d5;
+  --sidebar-bg: #f3ede0;
+  --paper-bg: #fbf8f1;
+  --paper-elevated: #fffdf8;
+  --paper-muted: #f3ece0;
+  --ink: #1f1b16;
+  --ink-secondary: #4e463d;
+  --ink-muted: #887e72;
+  --rule-hairline: #ddd4c3;
+  --rule-strong: #4a4035;
+  --accent: #b5382a;
+  --accent-soft: rgba(181, 56, 42, 0.1);
+  --accent-text: #ffffff;
+  --core-bg: #fdf3ef;
+  --pillar-bg: #f5efe3;
+  --focus-bg: #fffbf2;
+  --done-ink: #2f6b48;
+  --done-bg: rgba(47, 107, 72, 0.11);
+  --decay-ink: #b45309;
+  --decay-bg: rgba(217, 119, 6, 0.12);
+  --heat-0: #ece5d8;
+  --heat-1: #e8bfb4;
+  --heat-2: #dc8e7e;
+  --heat-3: #c85e4e;
+  --heat-4: #9e2d20;
+  --paper-grain-opacity: 0.06;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: var(--desk-bg);
+  color: var(--ink);
+  font-family: 'SF Pro Text', -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+}
+
+/* macOS titlebar drag helpers */
+.titlebar-drag {
+  -webkit-app-region: drag;
+}
+
+.titlebar-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+@layer components {
+  /* Real tactile cotton/washi paper sheet elevation (never overrides fixed/absolute/relative!) */
+  .paper-sheet {
+    background-color: var(--paper-bg);
+    box-shadow:
+      0 1px 1px rgba(24, 18, 12, 0.06),
+      0 10px 28px -10px rgba(24, 18, 12, 0.16),
+      0 24px 48px -22px rgba(24, 18, 12, 0.14),
+      0 0 0 1px var(--rule-hairline);
+  }
+
+  [data-dark='true'] .paper-sheet {
+    box-shadow:
+      0 1px 1px rgba(0, 0, 0, 0.3),
+      0 14px 36px -12px rgba(0, 0, 0, 0.55),
+      0 0 0 1px var(--rule-hairline);
+  }
+}
+
+.paper-grain-layer {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  opacity: var(--paper-grain-opacity);
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 220px 220px;
+  mix-blend-mode: multiply;
+}
+
+[data-dark='true'] .paper-grain-layer {
+  mix-blend-mode: screen;
+}
+
+/* Fine stationery ruled notebook lines for micro-journal */
+.ruled-paper-input {
+  background-image: linear-gradient(to bottom, transparent calc(100% - 1px), var(--rule-hairline) calc(100% - 1px));
+  background-size: 100% 28px;
+  line-height: 28px;
+}
+
+/* Ink stamp check animation */
+@keyframes inkStamp {
+  0% {
+    transform: scale(1.35) rotate(-8deg);
+    opacity: 0.3;
+  }
+  65% {
+    transform: scale(0.92) rotate(2deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+.animate-ink-stamp {
+  animation: inkStamp 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Subtle custom scrollbars matching paper tones */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--rule-hairline);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-muted);
+}
+
+/* Clean print / PDF export layout: show ONLY the 9x9 paper sheet */
+@media print {
+  body,
+  html,
+  #root {
+    background: var(--paper-bg) !important;
+    overflow: visible !important;
+    height: auto !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .paper-grain-layer {
+    display: none !important;
+  }
+
+  .print-sheet-wrapper {
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    width: 100% !important;
+    max-width: none !important;
+  }
+}

@@ -1,0 +1,823 @@
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  shell,
+  systemPreferences,
+  Tray,
+} from 'electron';
+import fs from 'fs';
+import path from 'path';
+import type { RecentDatabaseEntry } from '../shared/types';
+import {
+  brainstormActionsWithProvider,
+  listProviderModels,
+  runYouAgent,
+  testAiProviderConnection,
+  transcribeWavAudio,
+} from './agent';
+import { YouDatabase } from './database';
+import { ReminderScheduler } from './notifications';
+
+let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let db: YouDatabase;
+let scheduler: ReminderScheduler;
+let isQuitting = false;
+let pendingOpenFilePath: string | null = null;
+
+const isDev = !app.isPackaged && Boolean(process.env.VITE_DEV_SERVER_URL || process.argv.includes('--dev'));
+
+function getDefaultDbPath(): string {
+  // Store in a visible, easy-to-backup folder inside the user's Documents directory
+  return path.join(app.getPath('documents'), 'YOU', 'you-life.mmb');
+}
+
+function getLegacyDefaultDbPath(): string {
+  return path.join(app.getPath('userData'), 'you-life.mmb');
+}
+
+function getLastDbPointerPath(): string {
+  return path.join(app.getPath('userData'), 'last-db.json');
+}
+
+interface LastDbStore {
+  filePath?: string;
+  recent?: Array<{ filePath: string; lastOpenedAt: string }>;
+}
+
+function readLastDbStore(): LastDbStore {
+  try {
+    const raw = fs.readFileSync(getLastDbPointerPath(), 'utf8');
+    const parsed = JSON.parse(raw);
+    return typeof parsed === 'object' && parsed ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function loadLastDbPath(): string {
+  const store = readLastDbStore();
+  const defaultVisible = getDefaultDbPath();
+  const legacyPath = getLegacyDefaultDbPath();
+
+  // If user was on the old hidden Application Support path, migrate cleanly to ~/Documents/YOU/you-life.mmb
+  if (
+    (!store.filePath || path.resolve(store.filePath) === path.resolve(legacyPath)) &&
+    !fs.existsSync(defaultVisible) &&
+    fs.existsSync(legacyPath)
+  ) {
+    try {
+      fs.mkdirSync(path.dirname(defaultVisible), { recursive: true });
+      fs.copyFileSync(legacyPath, defaultVisible);
+      return defaultVisible;
+    } catch {
+      return legacyPath;
+    }
+  }
+
+  if (store.filePath && fs.existsSync(store.filePath)) {
+    return store.filePath;
+  }
+  return defaultVisible;
+}
+
+function saveLastDbPath(filePath: string): void {
+  try {
+    fs.mkdirSync(app.getPath('userData'), { recursive: true });
+    const store = readLastDbStore();
+    const resolved = path.resolve(filePath);
+    const existingRecent = Array.isArray(store.recent) ? store.recent : [];
+    const nextRecent = [
+      { filePath: resolved, lastOpenedAt: new Date().toISOString() },
+      ...existingRecent.filter((r) => r?.filePath && path.resolve(r.filePath) !== resolved),
+    ].slice(0, 8);
+    fs.writeFileSync(
+      getLastDbPointerPath(),
+      JSON.stringify({ filePath: resolved, recent: nextRecent }, null, 2)
+    );
+  } catch (err) {
+    console.error('[YOU] Could not persist last-db.json', err);
+  }
+}
+
+function getRecentDatabases(): RecentDatabaseEntry[] {
+  const store = readLastDbStore();
+  const list = Array.isArray(store.recent) ? store.recent : [];
+  return list.map((item) => ({
+    filePath: item.filePath,
+    fileName: path.basename(item.filePath),
+    folderPath: path.dirname(item.filePath),
+    lastOpenedAt: item.lastOpenedAt,
+    exists: fs.existsSync(item.filePath),
+  }));
+}
+
+function getResourcePath(fileName: string): string {
+  if (app.isPackaged) {
+    return path.join(process.resourcesPath, fileName);
+  }
+  return path.join(__dirname, '../../build', fileName);
+}
+
+function switchDatabase(nextFilePath: string): void {
+  const defaultPath = getDefaultDbPath();
+  const nextDb = new YouDatabase(nextFilePath, defaultPath);
+  if (db) {
+    db.close();
+  }
+  db = nextDb;
+  saveLastDbPath(nextFilePath);
+  refreshTrayMenu();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('you:db-switched', db.getDatabaseInfo());
+  }
+}
+
+function showAndFocusWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  if (process.platform === 'darwin') {
+    app.dock?.show();
+  }
+}
+
+function refreshTrayMenu(): void {
+  if (!tray || !db) return;
+  try {
+    const summary = db.getTodayCompletionSummary();
+    const info = db.getDatabaseInfo();
+    const label =
+      summary.total > 0
+        ? `Today: ${summary.completed}/${summary.total} focused habits done`
+        : 'Today: Set 3–5 focused habits';
+
+    const menu = Menu.buildFromTemplate([
+      { label: 'YOU — Arrange Your Life', enabled: false },
+      { label: label, enabled: false },
+      { label: `File: ${info.fileName}`, enabled: false },
+      { type: 'separator' },
+      {
+        label: 'Open 9×9 Mandala Sheet',
+        click: () => {
+          showAndFocusWindow();
+          mainWindow?.webContents.send('you:navigate-tab', 'grid');
+        },
+      },
+      {
+        label: 'Open Today’s Check Sheet',
+        click: () => {
+          showAndFocusWindow();
+          mainWindow?.webContents.send('you:navigate-tab', 'today');
+        },
+      },
+      {
+        label: 'Manage Reminders',
+        click: () => {
+          showAndFocusWindow();
+          mainWindow?.webContents.send('you:navigate-tab', 'reminders');
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Export Backup (.mmb)...',
+        click: () => {
+          showAndFocusWindow();
+          handleExportBackup();
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Quit YOU',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]);
+    tray.setContextMenu(menu);
+    tray.setToolTip(`YOU · ${label}`);
+  } catch (err) {
+    console.error('[YOU] Tray refresh error:', err);
+  }
+}
+
+function createTray(): void {
+  if (tray) return;
+  const iconPath = getResourcePath('trayTemplate.png');
+  let icon = nativeImage.createEmpty();
+  if (fs.existsSync(iconPath)) {
+    icon = nativeImage.createFromPath(iconPath);
+    if (process.platform === 'darwin') {
+      icon.setTemplateImage(true);
+    }
+  }
+  tray = new Tray(icon);
+  tray.on('click', () => {
+    showAndFocusWindow();
+  });
+  refreshTrayMenu();
+}
+
+function createApplicationMenu(): void {
+  const isMac = process.platform === 'darwin';
+  const template: Electron.MenuItemConstructorOptions[] = [
+    ...(isMac
+      ? [
+          {
+            label: 'YOU',
+            submenu: [
+              { role: 'about' as const, label: 'About YOU' },
+              { type: 'separator' as const },
+              {
+                label: 'Settings & Themes...',
+                accelerator: 'CmdOrCtrl+,',
+                click: () => {
+                  showAndFocusWindow();
+                  mainWindow?.webContents.send('you:navigate-tab', 'settings');
+                },
+              },
+              { type: 'separator' as const },
+              { role: 'services' as const },
+              { type: 'separator' as const },
+              { role: 'hide' as const },
+              { role: 'hideOthers' as const },
+              { role: 'unhide' as const },
+              { type: 'separator' as const },
+              {
+                label: 'Quit YOU',
+                accelerator: 'CmdOrCtrl+Q',
+                click: () => {
+                  isQuitting = true;
+                  app.quit();
+                },
+              },
+            ],
+          },
+        ]
+      : []),
+    {
+      label: 'File',
+      submenu: [
+        {
+          label: 'Open .mmb Database...',
+          accelerator: 'CmdOrCtrl+O',
+          click: () => {
+            showAndFocusWindow();
+            handleOpenDatabase();
+          },
+        },
+        {
+          label: 'New .mmb Database...',
+          accelerator: 'CmdOrCtrl+Shift+N',
+          click: () => {
+            showAndFocusWindow();
+            handleCreateDatabase();
+          },
+        },
+        { type: 'separator' },
+        {
+          label: 'Move / Save Active .mmb to Folder...',
+          click: () => {
+            showAndFocusWindow();
+            handleMoveDatabaseToFolder();
+          },
+        },
+        {
+          label: 'Export Flash-Drive Backup (.mmb)...',
+          accelerator: 'CmdOrCtrl+S',
+          click: () => {
+            showAndFocusWindow();
+            handleExportBackup();
+          },
+        },
+        { type: 'separator' },
+        isMac ? { role: 'close' } : { role: 'quit' },
+      ],
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' },
+      ],
+    },
+    {
+      label: 'View',
+      submenu: [
+        {
+          label: '9×9 Mandala Sheet',
+          accelerator: 'CmdOrCtrl+1',
+          click: () => mainWindow?.webContents.send('you:navigate-tab', 'grid'),
+        },
+        {
+          label: 'Today Check Sheet & Journal',
+          accelerator: 'CmdOrCtrl+2',
+          click: () => mainWindow?.webContents.send('you:navigate-tab', 'today'),
+        },
+        {
+          label: 'Reminders & Notifications',
+          accelerator: 'CmdOrCtrl+3',
+          click: () => mainWindow?.webContents.send('you:navigate-tab', 'reminders'),
+        },
+        {
+          label: '365-Day Heatmaps & Insights',
+          accelerator: 'CmdOrCtrl+4',
+          click: () => mainWindow?.webContents.send('you:navigate-tab', 'insights'),
+        },
+        {
+          label: 'Time Travel Snapshots',
+          accelerator: 'CmdOrCtrl+5',
+          click: () => mainWindow?.webContents.send('you:navigate-tab', 'snapshots'),
+        },
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
+    {
+      label: 'Window',
+      submenu: [{ role: 'minimize' }, { role: 'zoom' }, ...(isMac ? [{ role: 'front' as const }] : [])],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function createMainWindow(): void {
+  const iconPath = getResourcePath('icon.png');
+  mainWindow = new BrowserWindow({
+    width: 1360,
+    height: 880,
+    minWidth: 980,
+    minHeight: 680,
+    title: 'YOU — Arrange Your Life',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    trafficLightPosition: { x: 16, y: 15 },
+    backgroundColor: '#F3EFE6',
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  if (isDev && process.env.VITE_DEV_SERVER_URL) {
+    mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '../../dist/index.html'));
+  }
+
+  mainWindow.on('close', (event) => {
+    const keepInTray = db ? db.getSettings().keepInTray : true;
+    if (!isQuitting && keepInTray && process.platform === 'darwin') {
+      event.preventDefault();
+      mainWindow?.hide();
+    }
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+async function handleOpenDatabase(): Promise<{ canceled: boolean; filePath?: string; error?: string }> {
+  const result = await dialog.showOpenDialog(mainWindow ?? undefined!, {
+    title: 'Open YOU Database (.mmb)',
+    filters: [
+      { name: 'YOU Mandala Database (.mmb)', extensions: ['mmb'] },
+      { name: 'All Files', extensions: ['*'] },
+    ],
+    properties: ['openFile'],
+  });
+  if (result.canceled || result.filePaths.length === 0) return { canceled: true };
+  try {
+    switchDatabase(result.filePaths[0]);
+    return { canceled: false, filePath: result.filePaths[0] };
+  } catch (err: any) {
+    return { canceled: false, error: err?.message || 'Failed to open .mmb database.' };
+  }
+}
+
+async function handleCreateDatabase(): Promise<{ canceled: boolean; filePath?: string; error?: string }> {
+  const result = await dialog.showSaveDialog(mainWindow ?? undefined!, {
+    title: 'Create New YOU Database (.mmb)',
+    defaultPath: path.join(app.getPath('documents'), 'my-life.mmb'),
+    filters: [{ name: 'YOU Mandala Database (.mmb)', extensions: ['mmb'] }],
+  });
+  if (result.canceled || !result.filePath) return { canceled: true };
+  try {
+    const target = result.filePath.endsWith('.mmb') ? result.filePath : `${result.filePath}.mmb`;
+    switchDatabase(target);
+    return { canceled: false, filePath: target };
+  } catch (err: any) {
+    return { canceled: false, error: err?.message || 'Failed to create .mmb database.' };
+  }
+}
+
+async function handleMoveDatabaseToFolder(): Promise<{ canceled: boolean; filePath?: string; error?: string }> {
+  const result = await dialog.showOpenDialog(mainWindow ?? undefined!, {
+    title: 'Choose Folder for Your Live .mmb Database',
+    defaultPath: path.dirname(db.getFilePath()),
+    properties: ['openDirectory', 'createDirectory'],
+    buttonLabel: 'Save .mmb Here',
+  });
+  if (result.canceled || result.filePaths.length === 0) return { canceled: true };
+
+  try {
+    const targetDir = result.filePaths[0];
+    const currentFileName = path.basename(db.getFilePath()) || 'you-life.mmb';
+    const targetPath = path.join(targetDir, currentFileName);
+
+    if (path.resolve(targetPath) === path.resolve(db.getFilePath())) {
+      return { canceled: false, filePath: targetPath };
+    }
+
+    // Export clean compacted snapshot into chosen folder, then switch live DB to it
+    await db.exportBackup(targetPath);
+    switchDatabase(targetPath);
+    return { canceled: false, filePath: targetPath };
+  } catch (err: any) {
+    return { canceled: false, error: err?.message || 'Failed to save .mmb into selected folder.' };
+  }
+}
+
+async function handleExportBackup(): Promise<{ canceled: boolean; filePath?: string; error?: string }> {
+  const stamp = new Date().toISOString().slice(0, 10);
+  const result = await dialog.showSaveDialog(mainWindow ?? undefined!, {
+    title: 'Export Flash-Drive Backup (.mmb)',
+    defaultPath: path.join(app.getPath('desktop'), `you-backup-${stamp}.mmb`),
+    filters: [{ name: 'YOU Mandala Database (.mmb)', extensions: ['mmb'] }],
+  });
+  if (result.canceled || !result.filePath) return { canceled: true };
+  try {
+    const target = result.filePath.endsWith('.mmb') ? result.filePath : `${result.filePath}.mmb`;
+    await db.exportBackup(target);
+    return { canceled: false, filePath: target };
+  } catch (err: any) {
+    return { canceled: false, error: err?.message || 'Backup export failed.' };
+  }
+}
+
+function registerIpcHandlers(): void {
+  // Database operations
+  ipcMain.handle('db:info', () => db.getDatabaseInfo());
+  ipcMain.handle('db:recent', () => getRecentDatabases());
+  ipcMain.handle('db:open-dialog', () => handleOpenDatabase());
+  ipcMain.handle('db:create-dialog', () => handleCreateDatabase());
+  ipcMain.handle('db:move-folder', () => handleMoveDatabaseToFolder());
+  ipcMain.handle('db:switch-path', (_e, filePath: string) => {
+    try {
+      if (!filePath || !fs.existsSync(filePath)) {
+        return { ok: false, error: 'Selected .mmb file no longer exists at that path.' };
+      }
+      switchDatabase(filePath);
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Failed to open .mmb database.' };
+    }
+  });
+  ipcMain.handle('db:export-backup', () => handleExportBackup());
+
+  ipcMain.handle('db:export-encrypted', async (_e, passphrase: string) => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const result = await dialog.showSaveDialog(mainWindow ?? undefined!, {
+      title: 'Export Encrypted Backup (.mmb.enc)',
+      defaultPath: path.join(app.getPath('desktop'), `you-locked-${stamp}.mmb.enc`),
+      filters: [{ name: 'Encrypted YOU Backup (.mmb.enc)', extensions: ['enc'] }],
+    });
+    if (result.canceled || !result.filePath) return { canceled: true };
+    try {
+      const target = result.filePath.endsWith('.mmb.enc') ? result.filePath : `${result.filePath}.mmb.enc`;
+      await db.exportEncryptedBackup(target, passphrase);
+      return { canceled: false, filePath: target };
+    } catch (err: any) {
+      return { canceled: false, error: err?.message || 'Encrypted export failed.' };
+    }
+  });
+
+  ipcMain.handle('db:import-encrypted', async (_e, passphrase: string) => {
+    const openRes = await dialog.showOpenDialog(mainWindow ?? undefined!, {
+      title: 'Select Encrypted Backup (.mmb.enc)',
+      filters: [{ name: 'Encrypted YOU Backup (.mmb.enc)', extensions: ['enc'] }],
+      properties: ['openFile'],
+    });
+    if (openRes.canceled || openRes.filePaths.length === 0) return { canceled: true };
+
+    const saveRes = await dialog.showSaveDialog(mainWindow ?? undefined!, {
+      title: 'Save Decrypted .mmb Database As',
+      defaultPath: path.join(app.getPath('documents'), 'restored-you.mmb'),
+      filters: [{ name: 'YOU Mandala Database (.mmb)', extensions: ['mmb'] }],
+    });
+    if (saveRes.canceled || !saveRes.filePath) return { canceled: true };
+
+    try {
+      const target = saveRes.filePath.endsWith('.mmb') ? saveRes.filePath : `${saveRes.filePath}.mmb`;
+      YouDatabase.decryptBackupToFile(openRes.filePaths[0], passphrase, target);
+      switchDatabase(target);
+      return { canceled: false, filePath: target };
+    } catch (err: any) {
+      return { canceled: false, error: err?.message || 'Decryption failed.' };
+    }
+  });
+
+  ipcMain.handle('db:reveal', () => {
+    shell.showItemInFolder(db.getFilePath());
+  });
+
+  // Charts
+  ipcMain.handle('charts:list', () => db.listCharts());
+  ipcMain.handle('charts:bundle', (_e, chartId: number, refDate?: string) => db.getChartBundle(chartId, refDate));
+  ipcMain.handle('charts:create', (_e, params) => {
+    const created = db.createChart(params);
+    refreshTrayMenu();
+    return created;
+  });
+  ipcMain.handle('charts:update', (_e, chartId: number, params) => db.updateChart(chartId, params));
+  ipcMain.handle('charts:delete', (_e, chartId: number) => {
+    db.deleteChart(chartId);
+    refreshTrayMenu();
+  });
+
+  // Cells
+  ipcMain.handle('cells:update', (_e, cellId: number, patch) => {
+    const res = db.updateCell(cellId, patch);
+    refreshTrayMenu();
+    return res;
+  });
+  ipcMain.handle('cells:bulk-color-block', (_e, chartId: number, bx: number, by: number, colorHex: string) =>
+    db.bulkColorBlock(chartId, bx, by, colorHex)
+  );
+  ipcMain.handle('cells:bulk-fill-pillar', (_e, chartId: number, bx: number, by: number, actions: string[]) =>
+    db.bulkFillPillarActions(chartId, bx, by, actions)
+  );
+
+  // Habits
+  ipcMain.handle('habits:toggle', (_e, cellId: number, date: string, completed?: boolean, notes?: string) => {
+    const res = db.toggleHabitLog(cellId, date, completed, notes);
+    refreshTrayMenu();
+    return res;
+  });
+  ipcMain.handle('habits:notes', (_e, cellId: number, date: string, notes: string) =>
+    db.updateHabitLogNotes(cellId, date, notes)
+  );
+  ipcMain.handle('habits:cell-heatmap', (_e, cellId: number, days?: number) => db.getCellHeatmap(cellId, days));
+  ipcMain.handle('habits:chart-heatmap', (_e, chartId: number, days?: number) => db.getChartHeatmap(chartId, days));
+
+  // Micro-Journal
+  ipcMain.handle('journal:get', (_e, chartId: number, date: string) => db.getJournalEntry(chartId, date));
+  ipcMain.handle('journal:save', (_e, chartId: number, date: string, data) => db.saveJournalEntry(chartId, date, data));
+  ipcMain.handle('journal:list', (_e, chartId: number, limit?: number) => db.listJournalEntries(chartId, limit));
+
+  // Snapshots
+  ipcMain.handle('snapshots:list', (_e, chartId: number) => db.listSnapshots(chartId));
+  ipcMain.handle('snapshots:create', (_e, chartId: number, label: string, note?: string) =>
+    db.createSnapshot(chartId, label, note)
+  );
+  ipcMain.handle('snapshots:delete', (_e, snapshotId: number) => db.deleteSnapshot(snapshotId));
+  ipcMain.handle('snapshots:restore', (_e, snapshotId: number) => {
+    db.restoreSnapshot(snapshotId);
+    refreshTrayMenu();
+  });
+
+  // Reminders
+  ipcMain.handle('reminders:list', (_e, chartId: number) => db.listReminders(chartId));
+  ipcMain.handle('reminders:create', (_e, input) => db.createReminder(input));
+  ipcMain.handle('reminders:update', (_e, id: number, patch) => db.updateReminder(id, patch));
+  ipcMain.handle('reminders:delete', (_e, id: number) => db.deleteReminder(id));
+  ipcMain.handle('reminders:test', (_e, title?: string, body?: string) => scheduler.sendTest(title, body));
+
+  // Settings
+  ipcMain.handle('settings:get', () => db.getSettings());
+  ipcMain.handle('settings:update', (_e, patch) => db.updateSettings(patch));
+
+  // Exports
+  ipcMain.handle('export:svg', async (_e, svgMarkup: string, defaultName: string) => {
+    const res = await dialog.showSaveDialog(mainWindow ?? undefined!, {
+      title: 'Export Vector Print (.svg)',
+      defaultPath: path.join(app.getPath('desktop'), defaultName.endsWith('.svg') ? defaultName : `${defaultName}.svg`),
+      filters: [{ name: 'Scalable Vector Graphics (.svg)', extensions: ['svg'] }],
+    });
+    if (res.canceled || !res.filePath) return { canceled: true };
+    try {
+      fs.writeFileSync(res.filePath, svgMarkup, 'utf8');
+      return { canceled: false, filePath: res.filePath };
+    } catch (err: any) {
+      return { canceled: false, error: err?.message || 'Failed to save SVG.' };
+    }
+  });
+
+  ipcMain.handle('export:png', async (_e, dataUrl: string, defaultName: string) => {
+    const res = await dialog.showSaveDialog(mainWindow ?? undefined!, {
+      title: 'Export Wallpaper / Image (.png)',
+      defaultPath: path.join(app.getPath('desktop'), defaultName.endsWith('.png') ? defaultName : `${defaultName}.png`),
+      filters: [{ name: 'PNG Image (.png)', extensions: ['png'] }],
+    });
+    if (res.canceled || !res.filePath) return { canceled: true };
+    try {
+      const base64 = dataUrl.replace(/^data:image\/png;base64,/, '');
+      fs.writeFileSync(res.filePath, Buffer.from(base64, 'base64'));
+      return { canceled: false, filePath: res.filePath };
+    } catch (err: any) {
+      return { canceled: false, error: err?.message || 'Failed to save PNG.' };
+    }
+  });
+
+  ipcMain.handle('export:default-pictures-dir', () => {
+    return path.join(app.getPath('pictures'), 'YOU');
+  });
+
+  ipcMain.handle('export:choose-pictures-folder', async () => {
+    const currentSettings = db.getSettings();
+    const defaultDir = currentSettings.picturesDir || path.join(app.getPath('pictures'), 'YOU');
+    fs.mkdirSync(defaultDir, { recursive: true });
+    const res = await dialog.showOpenDialog(mainWindow ?? undefined!, {
+      title: 'Choose Folder for Saved Pictures (.png)',
+      defaultPath: defaultDir,
+      properties: ['openDirectory', 'createDirectory'],
+      buttonLabel: 'Save Pictures Here',
+    });
+    if (res.canceled || res.filePaths.length === 0) return { canceled: true };
+    const chosen = res.filePaths[0];
+    db.updateSettings({ picturesDir: chosen });
+    return { canceled: false, folderPath: chosen };
+  });
+
+  ipcMain.handle('export:save-picture', async (_e, dataUrl: string, baseName: string) => {
+    try {
+      const currentSettings = db.getSettings();
+      const targetDir = currentSettings.picturesDir || path.join(app.getPath('pictures'), 'YOU');
+      fs.mkdirSync(targetDir, { recursive: true });
+      const now = new Date();
+      const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}-${String(now.getSeconds()).padStart(2, '0')}`;
+      const safeSlug = (baseName || 'you-sheet').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'you-sheet';
+      const filePath = path.join(targetDir, `${safeSlug}-${stamp}.png`);
+      const base64 = dataUrl.replace(/^data:image\/png;base64,/, '');
+      fs.writeFileSync(filePath, Buffer.from(base64, 'base64'));
+      return { ok: true, filePath, folderPath: targetDir };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Failed to save picture.' };
+    }
+  });
+
+  ipcMain.handle('app:reveal-path', (_e, targetPath: string) => {
+    if (targetPath && fs.existsSync(targetPath)) {
+      shell.showItemInFolder(targetPath);
+    }
+  });
+
+  ipcMain.handle('export:pdf', async (_e, defaultName: string) => {
+    if (!mainWindow) return { canceled: true };
+    const res = await dialog.showSaveDialog(mainWindow, {
+      title: 'Export Printable Wall Sheet (.pdf)',
+      defaultPath: path.join(app.getPath('desktop'), defaultName.endsWith('.pdf') ? defaultName : `${defaultName}.pdf`),
+      filters: [{ name: 'PDF Document (.pdf)', extensions: ['pdf'] }],
+    });
+    if (res.canceled || !res.filePath) return { canceled: true };
+    try {
+      const pdfBuf = await mainWindow.webContents.printToPDF({
+        landscape: true,
+        pageSize: 'A4',
+        printBackground: true,
+        margins: { top: 0.35, bottom: 0.35, left: 0.35, right: 0.35 },
+      });
+      fs.writeFileSync(res.filePath, pdfBuf);
+      return { canceled: false, filePath: res.filePath };
+    } catch (err: any) {
+      return { canceled: false, error: err?.message || 'Failed to export PDF.' };
+    }
+  });
+
+  // YOU Agent (Full Workspace Control), Universal AI Provider & Voice Input
+  ipcMain.handle('ai:run-agent', async (_e, params) => {
+    return runYouAgent(db, params, () => {
+      refreshTrayMenu();
+    });
+  });
+
+  ipcMain.handle('ai:test-connection', async () => {
+    return testAiProviderConnection(db.getSettings());
+  });
+
+  ipcMain.handle('ai:list-models', async () => {
+    return listProviderModels(db.getSettings());
+  });
+
+  ipcMain.handle('voice:request-mic', async () => {
+    if (process.platform === 'darwin') {
+      const status = systemPreferences.getMediaAccessStatus('microphone');
+      if (status === 'granted') return { granted: true, status };
+      const granted = await systemPreferences.askForMediaAccess('microphone');
+      return { granted, status: granted ? 'granted' : 'denied' };
+    }
+    return { granted: true, status: 'granted' };
+  });
+
+  ipcMain.handle('voice:transcribe', async (_e, wavBase64: string) => {
+    const speechBin = getResourcePath('you-speech');
+    return transcribeWavAudio(db.getSettings(), wavBase64, speechBin);
+  });
+
+  ipcMain.handle(
+    'ai:brainstorm',
+    async (_e, params: { goal: string; pillar: string; existingActions: string[] }) => {
+      return brainstormActionsWithProvider(db.getSettings(), params);
+    }
+  );
+
+  ipcMain.handle('app:open-external', async (_e, url: string) => {
+    if (url.startsWith('https://') || url.startsWith('http://')) {
+      await shell.openExternal(url);
+    }
+  });
+}
+
+// Handle macOS double-click on .mmb file
+app.on('open-file', (event, filePath) => {
+  event.preventDefault();
+  if (filePath && filePath.toLowerCase().endsWith('.mmb')) {
+    if (app.isReady() && db) {
+      try {
+        switchDatabase(filePath);
+        showAndFocusWindow();
+      } catch (err) {
+        console.error('[YOU] Failed to open .mmb via open-file:', err);
+      }
+    } else {
+      pendingOpenFilePath = filePath;
+    }
+  }
+});
+
+// Single-instance lock so double-clicking a .mmb file focuses existing app
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (_event, argv) => {
+    const mmbArg = argv.find((arg) => arg.toLowerCase().endsWith('.mmb') && fs.existsSync(arg));
+    if (mmbArg && db) {
+      try {
+        switchDatabase(mmbArg);
+      } catch (err) {
+        console.error('[YOU] second-instance open error:', err);
+      }
+    }
+    showAndFocusWindow();
+  });
+
+  app.whenReady().then(() => {
+    app.setName('YOU');
+
+    const cliMmb = process.argv.find((arg) => arg.toLowerCase().endsWith('.mmb') && fs.existsSync(arg));
+    const initialPath = pendingOpenFilePath || cliMmb || loadLastDbPath();
+
+    db = new YouDatabase(initialPath, getDefaultDbPath());
+    saveLastDbPath(initialPath);
+
+    scheduler = new ReminderScheduler(
+      () => db,
+      () => mainWindow,
+      () => showAndFocusWindow()
+    );
+    scheduler.start();
+
+    registerIpcHandlers();
+    createApplicationMenu();
+    createTray();
+    createMainWindow();
+
+    app.on('activate', () => {
+      showAndFocusWindow();
+    });
+  });
+
+  app.on('before-quit', () => {
+    isQuitting = true;
+    scheduler?.stop();
+    db?.close();
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      app.quit();
+    }
+  });
+}
