@@ -75,12 +75,21 @@ const api: YouApi = {
   requestMicrophoneAccess: () => ipcRenderer.invoke('voice:request-mic'),
   brainstormPillarActions: (params) => ipcRenderer.invoke('ai:brainstorm', params),
 
+  // Local MCP Server
+  getMcpStatus: () => ipcRenderer.invoke('mcp:status'),
+  installClaudeDesktopMcp: () => ipcRenderer.invoke('mcp:install-claude-desktop'),
+
   // External & Events
   openExternalUrl: (url) => ipcRenderer.invoke('app:open-external', url),
   onDatabaseSwitched: (cb) => {
     const handler = (_e: unknown, info: DatabaseInfo) => cb(info);
     ipcRenderer.on('you:db-switched', handler);
     return () => ipcRenderer.removeListener('you:db-switched', handler);
+  },
+  onWorkspaceUpdated: (cb) => {
+    const handler = () => cb();
+    ipcRenderer.on('you:workspace-updated', handler);
+    return () => ipcRenderer.removeListener('you:workspace-updated', handler);
   },
   onNotificationClicked: (cb) => {
     const handler = (_e: unknown, ev: ReminderNotificationEvent) => cb(ev);

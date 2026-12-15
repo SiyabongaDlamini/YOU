@@ -10,8 +10,9 @@ import {
   Tray,
 } from 'electron';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
-import type { RecentDatabaseEntry } from '../shared/types';
+import type { McpStatusInfo, RecentDatabaseEntry } from '../shared/types';
 import {
   brainstormActionsWithProvider,
   listProviderModels,
@@ -22,12 +23,14 @@ import {
 } from './agent';
 import { YouDatabase } from './database';
 import { registerMacWidgetExtension, syncNativeMacWidgets } from './macWidgetSync';
+import { DEFAULT_MCP_PORT, YouMcpHttpServer } from './mcpHttpServer';
 import { ReminderScheduler } from './notifications';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let db: YouDatabase;
 let scheduler: ReminderScheduler;
+let mcpServer: YouMcpHttpServer | null = null;
 let isQuitting = false;
 let pendingOpenFilePath: string | null = null;
 
@@ -129,6 +132,77 @@ function notifyAllWorkspaceChanged(): void {
   refreshTrayMenu();
   if (db) {
     syncNativeMacWidgets(db, getResourcePath('you-widget-reload'));
+  }
+}
+
+function notifyExternalWorkspaceMutated(): void {
+  notifyAllWorkspaceChanged();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('you:workspace-updated');
+  }
+}
+
+function getMcpStdioLauncherPath(): string {
+  if (app.isPackaged) {
+    return process.platform === 'win32'
+      ? path.join(process.resourcesPath, 'you-mcp.cmd')
+      : path.join(process.resourcesPath, 'you-mcp');
+  }
+  return process.platform === 'win32'
+    ? path.join(__dirname, '../../build/you-mcp.cmd')
+    : path.join(__dirname, '../../build/you-mcp');
+}
+
+function getClaudeDesktopConfigPath(): string {
+  const home = os.homedir();
+  if (process.platform === 'darwin') {
+    return path.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+  }
+  if (process.platform === 'win32') {
+    return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json');
+  }
+  return path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'Claude', 'claude_desktop_config.json');
+}
+
+function buildMcpStatusInfo(): McpStatusInfo {
+  const settings = db.getSettings();
+  const status = mcpServer?.getStatus() ?? {
+    running: false,
+    port: settings.mcpPort || DEFAULT_MCP_PORT,
+    url: `http://127.0.0.1:${settings.mcpPort || DEFAULT_MCP_PORT}/mcp`,
+    toolCount: 25,
+    error: null,
+  };
+  const stdioPath = getMcpStdioLauncherPath();
+  const quotedStdio = stdioPath.includes(' ') ? `"${stdioPath}"` : stdioPath;
+  const configObj = {
+    mcpServers: {
+      you: {
+        command: stdioPath,
+      },
+    },
+  };
+  return {
+    enabled: settings.mcpEnabled !== false,
+    running: status.running,
+    port: status.port,
+    httpUrl: status.url,
+    stdioCommandPath: stdioPath,
+    claudeCodeHttpCommand: `claude mcp add --transport http you ${status.url}`,
+    claudeCodeStdioCommand: `claude mcp add you -- ${quotedStdio}`,
+    claudeDesktopConfigJson: JSON.stringify(configObj, null, 2),
+    toolCount: status.toolCount,
+    error: status.error,
+  };
+}
+
+async function syncMcpServerWithSettings(): Promise<void> {
+  if (!mcpServer || !db) return;
+  const settings = db.getSettings();
+  if (settings.mcpEnabled === false) {
+    await mcpServer.stop();
+  } else {
+    await mcpServer.start(settings.mcpPort || DEFAULT_MCP_PORT);
   }
 }
 
@@ -641,10 +715,54 @@ function registerIpcHandlers(): void {
 
   // Settings
   ipcMain.handle('settings:get', () => db.getSettings());
-  ipcMain.handle('settings:update', (_e, patch) => {
+  ipcMain.handle('settings:update', async (_e, patch) => {
     const res = db.updateSettings(patch);
+    if (patch && ('mcpEnabled' in patch || 'mcpPort' in patch)) {
+      await syncMcpServerWithSettings();
+    }
     notifyAllWorkspaceChanged();
     return res;
+  });
+
+  // Local MCP Server (Claude Desktop, Claude Code, Cursor & any MCP client)
+  ipcMain.handle('mcp:status', () => buildMcpStatusInfo());
+  ipcMain.handle('mcp:install-claude-desktop', () => {
+    try {
+      const configPath = getClaudeDesktopConfigPath();
+      fs.mkdirSync(path.dirname(configPath), { recursive: true });
+      let existing: Record<string, unknown> = {};
+      if (fs.existsSync(configPath)) {
+        const raw = fs.readFileSync(configPath, 'utf8').trim();
+        if (raw) {
+          const parsed: unknown = JSON.parse(raw);
+          if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+            existing = parsed as Record<string, unknown>;
+          }
+        }
+      }
+      const existingServers =
+        typeof existing.mcpServers === 'object' &&
+        existing.mcpServers !== null &&
+        !Array.isArray(existing.mcpServers)
+          ? (existing.mcpServers as Record<string, unknown>)
+          : {};
+      const nextConfig = {
+        ...existing,
+        mcpServers: {
+          ...existingServers,
+          you: {
+            command: getMcpStdioLauncherPath(),
+          },
+        },
+      };
+      fs.writeFileSync(configPath, `${JSON.stringify(nextConfig, null, 2)}\n`, 'utf8');
+      return { ok: true, configPath };
+    } catch (err: unknown) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to update Claude Desktop config.',
+      };
+    }
   });
 
   // Exports
@@ -859,6 +977,14 @@ if (!gotLock) {
     );
     scheduler.start();
 
+    mcpServer = new YouMcpHttpServer(
+      () => db,
+      () => notifyExternalWorkspaceMutated()
+    );
+    syncMcpServerWithSettings().catch((err) => {
+      console.error('[YOU] MCP startup error:', err);
+    });
+
     registerIpcHandlers();
     createApplicationMenu();
     createTray();
@@ -877,6 +1003,7 @@ if (!gotLock) {
   app.on('before-quit', () => {
     isQuitting = true;
     scheduler?.stop();
+    mcpServer?.stop().catch(() => {});
     db?.close();
   });
 

@@ -1,0 +1,18 @@
+#!/bin/sh
+set -e
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ -x "$SCRIPT_DIR/../MacOS/YOU" ]; then
+  APP_BIN="$SCRIPT_DIR/../MacOS/YOU"
+elif [ -x "$SCRIPT_DIR/../you-harada" ]; then
+  APP_BIN="$SCRIPT_DIR/../you-harada"
+elif [ -x "$SCRIPT_DIR/../YOU" ]; then
+  APP_BIN="$SCRIPT_DIR/../YOU"
+else
+  echo "YOU desktop executable not found relative to $SCRIPT_DIR" >&2
+  exit 1
+fi
+ENTRY="$SCRIPT_DIR/app.asar/dist-electron/electron/mcpStdio.js"
+if [ ! -f "$ENTRY" ] && [ -f "$SCRIPT_DIR/app/dist-electron/electron/mcpStdio.js" ]; then
+  ENTRY="$SCRIPT_DIR/app/dist-electron/electron/mcpStdio.js"
+fi
+exec env ELECTRON_RUN_AS_NODE=1 "$APP_BIN" "$ENTRY" "$@"

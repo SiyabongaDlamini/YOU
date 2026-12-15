@@ -1,7 +1,7 @@
 {
   "name": "you-harada",
   "productName": "YOU",
-  "version": "1.2.3",
+  "version": "1.3.0",
   "description": "YOU — Arrange your life. Local-first, paper-crafted 9x9 Harada Method & habit execution desktop app with portable .mmb SQLite databases.",
   "author": {
     "name": "Siyabonga Dlamini",
@@ -100,6 +100,10 @@
         {
           "from": "build/you-widget-reload",
           "to": "you-widget-reload"
+        },
+        {
+          "from": "build/you-mcp",
+          "to": "you-mcp"
         }
       ],
       "target": [
@@ -150,6 +154,12 @@
     },
     "win": {
       "icon": "build/icon.png",
+      "extraResources": [
+        {
+          "from": "build/you-mcp.cmd",
+          "to": "you-mcp.cmd"
+        }
+      ],
       "target": [
         {
           "target": "nsis",
@@ -167,6 +177,12 @@
     "linux": {
       "icon": "build/icon.png",
       "category": "Office",
+      "extraResources": [
+        {
+          "from": "build/you-mcp",
+          "to": "you-mcp"
+        }
+      ],
       "target": [
         {
           "target": "AppImage",

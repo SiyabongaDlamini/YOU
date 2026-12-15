@@ -17,6 +17,10 @@ exports.default = async function afterPack(context) {
 
   const appName = `${context.packager.appInfo.productFilename}.app`;
   const appPath = path.join(context.appOutDir, appName);
+  const mcpLauncher = path.join(appPath, 'Contents', 'Resources', 'you-mcp');
+  if (fs.existsSync(mcpLauncher)) {
+    fs.chmodSync(mcpLauncher, 0o755);
+  }
   const plugInsDir = path.join(appPath, 'Contents', 'PlugIns');
   const dstAppex = path.join(plugInsDir, 'YOUWidgets.appex');
   const entitlements = path.join(projectDir, 'native', 'YOUWidgets', 'YOUWidgets.entitlements');

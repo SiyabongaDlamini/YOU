@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Camera,
   Check,
+  Copy,
   Cpu,
   Database,
   Download,
@@ -13,9 +14,11 @@ import {
   Lock,
   Mic,
   Palette,
+  Plug,
   Plus,
   RefreshCw,
   ShieldCheck,
+  Terminal,
   Unlock,
   Zap,
 } from 'lucide-react';
@@ -24,6 +27,7 @@ import type {
   AiProviderId,
   AppSettings,
   DatabaseInfo,
+  McpStatusInfo,
   PaperThemeId,
   RecentDatabaseEntry,
   VoiceEngineId,
@@ -66,6 +70,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [voiceModel, setVoiceModel] = useState(settings.voiceModel);
   const [recentDbs, setRecentDbs] = useState<RecentDatabaseEntry[]>([]);
   const [defaultPicturesDir, setDefaultPicturesDir] = useState('');
+  const [mcpStatus, setMcpStatus] = useState<McpStatusInfo | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [installingClaude, setInstallingClaude] = useState(false);
+  const [showMcpJson, setShowMcpJson] = useState(false);
 
   useEffect(() => {
     setAiEndpoint(settings.aiEndpoint);
@@ -136,6 +144,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     window.you.getDefaultPicturesDir().then(setDefaultPicturesDir).catch(() => {});
   }, []);
+
+  const refreshMcpStatus = () => {
+    window.you.getMcpStatus().then(setMcpStatus).catch(() => {});
+  };
+
+  useEffect(() => {
+    refreshMcpStatus();
+  }, [settings.mcpEnabled, settings.mcpPort]);
+
+  const copyToClipboard = async (key: string, text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      onNotifyToast(`Copied ${label} to clipboard.`, 'success');
+      setTimeout(() => setCopiedKey((curr) => (curr === key ? null : curr)), 2000);
+    } catch {
+      onNotifyToast('Could not access clipboard.', 'error');
+    }
+  };
+
+  const handleInstallClaudeDesktop = async () => {
+    setInstallingClaude(true);
+    try {
+      const res = await window.you.installClaudeDesktopMcp();
+      if (res.ok) {
+        onNotifyToast('Connected YOU MCP to Claude Desktop! Restart Claude Desktop to start using it.', 'success');
+      } else {
+        onNotifyToast(res.error || 'Could not update Claude Desktop config.', 'error');
+      }
+    } finally {
+      setInstallingClaude(false);
+    }
+  };
 
   const effectivePicturesDir = settings.picturesDir || defaultPicturesDir;
 
@@ -868,6 +909,196 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </section>
 
+          {/* MCP SERVER — ONE-LINE EXTERNAL AI INTEGRATION */}
+          <section className="paper-sheet rounded-[4px] p-6">
+            <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b pb-3" style={{ borderColor: 'var(--rule-hairline)' }}>
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.16em]" style={{ color: 'var(--accent)' }}>
+                  Model Context Protocol · Full Read & Write Powers
+                </p>
+                <h2 className="mt-0.5 flex items-center gap-2 font-serif text-xl font-semibold" style={{ color: 'var(--ink)' }}>
+                  <Plug size={18} style={{ color: 'var(--accent)' }} />
+                  YOU MCP Server (Claude, Cursor & Any AI)
+                </h2>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {mcpStatus && (
+                  <span
+                    className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-mono text-[11px] font-medium"
+                    style={{
+                      backgroundColor: mcpStatus.running ? 'var(--done-bg)' : 'var(--paper-muted)',
+                      color: mcpStatus.running ? 'var(--done-ink)' : 'var(--ink-muted)',
+                    }}
+                  >
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: mcpStatus.running ? 'var(--done-ink)' : 'var(--ink-muted)' }}
+                    />
+                    {mcpStatus.running
+                      ? `Live · ${mcpStatus.toolCount} Tools`
+                      : mcpStatus.enabled
+                      ? 'Starting…'
+                      : 'Paused'}
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await onUpdateSettings({ mcpEnabled: !settings.mcpEnabled });
+                    setTimeout(refreshMcpStatus, 150);
+                  }}
+                  className="rounded-md border px-2.5 py-1 text-xs font-medium transition hover:opacity-85"
+                  style={{
+                    backgroundColor: 'var(--paper-bg)',
+                    borderColor: 'var(--rule-hairline)',
+                    color: 'var(--ink)',
+                  }}
+                >
+                  {settings.mcpEnabled ? 'Disable HTTP' : 'Enable HTTP'}
+                </button>
+              </div>
+            </div>
+
+            <p className="mb-4 text-xs leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
+              Give <strong>Claude Desktop</strong>, <strong>Claude Code</strong>, <strong>Cursor</strong>, <strong>Windsurf</strong>, or any MCP-compatible AI full read & write access to your 9×9 Harada sheets, habits, streaks, reminders, micro-journals, and snapshots — 100% locally on your machine with instant live UI sync.
+            </p>
+
+            {mcpStatus?.error && (
+              <div
+                className="mb-4 rounded-md border px-3 py-2 text-xs"
+                style={{ backgroundColor: 'var(--decay-bg)', borderColor: 'var(--decay-ink)', color: 'var(--decay-ink)' }}
+              >
+                {mcpStatus.error}
+              </div>
+            )}
+
+            {mcpStatus && (
+              <div className="space-y-3.5">
+                {/* 1-Line Live HTTP Endpoint */}
+                <div
+                  className="rounded-md border p-3.5"
+                  style={{ backgroundColor: 'var(--paper-bg)', borderColor: 'var(--rule-hairline)' }}
+                >
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--ink-muted)' }}>
+                      Option 1 · One-Line Live URL (Streamable HTTP — Instant Sync)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard('http-url', mcpStatus.httpUrl, 'MCP URL')}
+                      className="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition hover:opacity-85"
+                      style={{ backgroundColor: 'var(--paper-elevated)', borderColor: 'var(--rule-hairline)', color: 'var(--ink)' }}
+                    >
+                      {copiedKey === 'http-url' ? <Check size={11} /> : <Copy size={11} />}
+                      {copiedKey === 'http-url' ? 'Copied' : 'Copy URL'}
+                    </button>
+                  </div>
+                  <div
+                    className="overflow-x-auto rounded px-2.5 py-1.5 font-mono text-xs"
+                    style={{ backgroundColor: 'var(--paper-muted)', color: 'var(--ink)' }}
+                  >
+                    {mcpStatus.httpUrl}
+                  </div>
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <code
+                      className="flex-1 overflow-x-auto rounded px-2.5 py-1.5 font-mono text-[11px]"
+                      style={{ backgroundColor: 'var(--paper-muted)', color: 'var(--ink-secondary)' }}
+                    >
+                      {mcpStatus.claudeCodeHttpCommand}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard('claude-http', mcpStatus.claudeCodeHttpCommand, '1-line HTTP command')}
+                      className="inline-flex shrink-0 items-center gap-1 rounded px-2.5 py-1.5 text-[11px] font-semibold transition hover:opacity-90"
+                      style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+                    >
+                      {copiedKey === 'claude-http' ? <Check size={11} /> : <Terminal size={11} />}
+                      {copiedKey === 'claude-http' ? 'Copied' : 'Copy 1-Line'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* 1-Line Stdio (works even when YOU is closed) */}
+                <div
+                  className="rounded-md border p-3.5"
+                  style={{ backgroundColor: 'var(--paper-bg)', borderColor: 'var(--rule-hairline)' }}
+                >
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--ink-muted)' }}>
+                      Option 2 · One-Line Stdio Command (Works Even When YOU Is Closed)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard('claude-stdio', mcpStatus.claudeCodeStdioCommand, '1-line Stdio command')}
+                      className="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition hover:opacity-85"
+                      style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }}
+                    >
+                      {copiedKey === 'claude-stdio' ? <Check size={11} /> : <Copy size={11} />}
+                      {copiedKey === 'claude-stdio' ? 'Copied' : 'Copy 1-Line'}
+                    </button>
+                  </div>
+                  <code
+                    className="block overflow-x-auto rounded px-2.5 py-1.5 font-mono text-[11px]"
+                    style={{ backgroundColor: 'var(--paper-muted)', color: 'var(--ink)' }}
+                  >
+                    {mcpStatus.claudeCodeStdioCommand}
+                  </code>
+                </div>
+
+                {/* One-Click Claude Desktop Auto-Connect + JSON Config */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleInstallClaudeDesktop}
+                      disabled={installingClaude}
+                      className="inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-semibold transition hover:opacity-90 disabled:opacity-50"
+                      style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+                    >
+                      <Plug size={13} />
+                      {installingClaude ? 'Connecting…' : 'One-Click Connect Claude Desktop'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowMcpJson((v) => !v)}
+                      className="inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs font-medium transition hover:opacity-85"
+                      style={{ backgroundColor: 'var(--paper-bg)', borderColor: 'var(--rule-hairline)', color: 'var(--ink)' }}
+                    >
+                      {showMcpJson ? 'Hide JSON Config' : 'Show JSON Config (Cursor / Desktop)'}
+                    </button>
+                  </div>
+
+                  <span className="font-mono text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+                    Localhost only (127.0.0.1) · Zero cloud · API keys never exposed
+                  </span>
+                </div>
+
+                {showMcpJson && (
+                  <div className="relative">
+                    <pre
+                      className="overflow-x-auto rounded-md border p-3 font-mono text-[11px] leading-relaxed"
+                      style={{ backgroundColor: 'var(--paper-muted)', borderColor: 'var(--rule-hairline)', color: 'var(--ink)' }}
+                    >
+                      {mcpStatus.claudeDesktopConfigJson}
+                    </pre>
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard('mcp-json', mcpStatus.claudeDesktopConfigJson, 'MCP JSON config')}
+                      className="absolute right-2 top-2 inline-flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-medium transition hover:opacity-85"
+                      style={{ backgroundColor: 'var(--paper-elevated)', borderColor: 'var(--rule-hairline)', color: 'var(--ink)' }}
+                    >
+                      {copiedKey === 'mcp-json' ? <Check size={10} /> : <Copy size={10} />}
+                      {copiedKey === 'mcp-json' ? 'Copied' : 'Copy JSON'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+
           {/* ABOUT, LICENSE & QUIET DONATION SUPPORT */}
           <section className="paper-sheet rounded-[4px] p-6">
             <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
@@ -879,7 +1110,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
                 <div>
                   <h3 className="font-serif text-lg font-bold" style={{ color: 'var(--ink)' }}>
-                    YOU — Arrange Your Life <span className="font-mono text-xs font-normal opacity-60">v1.0.0</span>
+                    YOU — Arrange Your Life <span className="font-mono text-xs font-normal opacity-60">v1.3.0</span>
                   </h3>
                   <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
                     Free, open-source (GPLv3), local-first Harada Method studio. Your data stays in your own <code>.mmb</code> SQLite file forever.

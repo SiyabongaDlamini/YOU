@@ -73,6 +73,49 @@ Most goal planners lock your personal life behind subscriptions, cloud servers, 
 - **Reminders & Native Desktop Notifications** — Schedule habit nudges, morning check-ins, and evening reflections that fire natively from the macOS menu bar / desktop tray.
 - **Portable Single-File `.mmb` SQLite Vault** — All charts, habits, streaks, journals, snapshots, reminders, and theme settings live inside one clean `.mmb` SQLite file (zero `-wal`/`-shm` sidecars) stored in any folder you choose (`~/Documents/YOU/` by default). Drop it onto a flash drive, reload it anytime, double-click `.mmb` files to open directly in YOU, or export AES-256-GCM encrypted `.mmb.enc` backups. Read the full open spec in **[FORMAT.md](./FORMAT.md)**.
 - **Time Travel Snapshots & High-Res Picture Capture** — Freeze immutable quarterly snapshots to scrub through how your goals evolved, or hit **Take Pic** to save standalone high-resolution `.png` pictures directly to `~/Pictures/YOU/` (outside `.mmb`), plus crisp `.svg` and printable A4 `.pdf` exports.
+- **Built-In MCP Server (One-Line Connect for Claude, Cursor & Any AI)** — Give external AI apps full read & write access to your `.mmb` Harada sheets, habits, streaks, micro-journals, reminders, and snapshots locally with instant live UI sync.
+
+---
+
+## Connect Claude, Cursor & Any AI via MCP (One Line)
+
+YOU ships with a built-in, zero-dependency **Model Context Protocol (MCP)** server with **25 read & write tools**, **4 live resources**, and **3 Harada coaching prompts** — 100% local on your machine (`127.0.0.1`), never exposing your API keys.
+
+### Option 1 — One-Line Live HTTP MCP (Instant Real-Time UI Sync)
+
+While YOU is open, it listens locally at `http://127.0.0.1:47821/mcp` (Streamable HTTP):
+
+```bash
+claude mcp add --transport http you http://127.0.0.1:47821/mcp
+```
+
+### Option 2 — One-Line Stdio MCP (Works Even When YOU Is Closed)
+
+Uses YOU’s bundled standalone launcher (zero Node setup required, zero native ABI mismatches):
+
+```bash
+# macOS
+claude mcp add you -- /Applications/YOU.app/Contents/Resources/you-mcp
+```
+
+### Claude Desktop, Cursor, Windsurf & Other MCP Apps
+
+Inside YOU, open **Themes & `.mmb` → YOU MCP Server** and click **One-Click Connect Claude Desktop**, or paste this into your MCP config:
+
+```json
+{
+  "mcpServers": {
+    "you": {
+      "command": "/Applications/YOU.app/Contents/Resources/you-mcp"
+    }
+  }
+}
+```
+
+### Full Read & Write Powers Included (25 Tools)
+- **Read:** `get_workspace_overview`, `list_sheets`, `get_sheet`, `get_today_checklist`, `get_journal`, `list_reminders`, `get_insights_heatmap`, `list_snapshots`
+- **Write:** `create_sheet`, `build_full_sheet`, `update_sheet`, `delete_sheet`, `set_core_goal`, `set_pillar`, `fill_pillar_actions` (supports `only_empty: true`), `update_cell`, `color_block`, `log_habit`, `save_journal`, `create_reminder`, `update_reminder`, `delete_reminder`, `create_snapshot`, `restore_snapshot`, `update_settings`
+- **Safety:** Automatic Time Travel safety snapshots are saved before destructive/overwrite operations (`build_full_sheet` overwrite, `restore_snapshot`), and `delete_sheet` refuses to delete the last remaining sheet.
 
 ---
 

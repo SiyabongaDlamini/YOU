@@ -58,6 +58,8 @@ export function App() {
     fontScale: 'comfortable',
     activeChartId: null,
     picturesDir: '',
+    mcpEnabled: true,
+    mcpPort: 47821,
   });
   const [charts, setCharts] = useState<Chart[]>([]);
   const [activeChartId, setActiveChartId] = useState<number | null>(null);
@@ -196,10 +198,14 @@ export function App() {
     const offNav = window.you.onNavigateTab((nextTab) => {
       setTab(nextTab as TabId);
     });
+    const offExternalUpdate = window.you.onWorkspaceUpdated(() => {
+      refreshAll(undefined, true);
+    });
     return () => {
       offDb();
       offNotif();
       offNav();
+      offExternalUpdate();
     };
   }, [refreshAll, notifyToast]);
 

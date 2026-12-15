@@ -139,9 +139,24 @@ export interface AppSettings {
   voiceApiKey: string;
   voiceModel: string;
   voiceAutoSend: boolean;
-  fontScale: 'compact' | 'comfortable' | 'large';
+  fontScale: 'comfortable' | 'compact' | 'large';
   activeChartId: number | null;
   picturesDir: string;
+  mcpEnabled: boolean;
+  mcpPort: number;
+}
+
+export interface McpStatusInfo {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  httpUrl: string;
+  stdioCommandPath: string;
+  claudeCodeHttpCommand: string;
+  claudeCodeStdioCommand: string;
+  claudeDesktopConfigJson: string;
+  toolCount: number;
+  error: string | null;
 }
 
 export interface AgentActionResult {
@@ -345,9 +360,14 @@ export interface YouApi {
     existingActions: string[];
   }) => Promise<{ ok: boolean; actions?: string[]; error?: string }>;
 
+  // Local MCP Server (Connect Claude Desktop, Claude Code, Cursor & any AI)
+  getMcpStatus: () => Promise<McpStatusInfo>;
+  installClaudeDesktopMcp: () => Promise<{ ok: boolean; configPath?: string; error?: string }>;
+
   // External links & App events
   openExternalUrl: (url: string) => Promise<void>;
   onDatabaseSwitched: (cb: (info: DatabaseInfo) => void) => () => void;
+  onWorkspaceUpdated: (cb: () => void) => () => void;
   onNotificationClicked: (cb: (event: ReminderNotificationEvent) => void) => () => void;
   onNavigateTab: (cb: (tab: string) => void) => () => void;
 }
