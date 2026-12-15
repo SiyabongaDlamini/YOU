@@ -3,7 +3,10 @@
   "productName": "YOU",
   "version": "1.0.0",
   "description": "YOU — Arrange your life. Local-first, paper-crafted 9x9 Harada Method & habit execution desktop app with portable .mmb SQLite databases.",
-  "author": "Siyabonga Dlamini & YOU Contributors",
+  "author": {
+    "name": "Siyabonga Dlamini",
+    "email": "43388662+SiyabongaDlamini@users.noreply.github.com"
+  },
   "license": "GPL-3.0-only",
   "homepage": "https://github.com/SiyabongaDlamini/YOU",
   "repository": {
@@ -82,8 +85,7 @@
         "ext": "mmb",
         "name": "YOU Mandala Database",
         "description": "YOU Harada Method Local SQLite Database",
-        "role": "Editor",
-        "icon": "icon.png"
+        "role": "Editor"
       }
     ],
     "mac": {
