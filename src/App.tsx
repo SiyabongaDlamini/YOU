@@ -8,6 +8,7 @@ import {
   FolderOpen,
   Grid3X3,
   History,
+  LayoutGrid,
   Mic,
   Plus,
   Settings,
@@ -25,6 +26,8 @@ import type {
   PaperThemeId,
   Reminder,
   Snapshot,
+  WidgetId,
+  WidgetInstanceState,
 } from '../shared/types';
 import { InsightsView } from './components/InsightsView';
 import { MandalaGridView } from './components/MandalaGridView';
@@ -32,10 +35,20 @@ import { RemindersView } from './components/RemindersView';
 import { SettingsView } from './components/SettingsView';
 import { SnapshotsView } from './components/SnapshotsView';
 import { TodayView } from './components/TodayView';
+import { WidgetsView } from './components/WidgetsView';
 import { YouAgentDrawer } from './components/YouAgentDrawer';
 import { applyThemeToDocument, getThemeById, PAPER_THEMES } from './themes';
 
-type TabId = 'grid' | 'today' | 'reminders' | 'insights' | 'snapshots' | 'settings';
+type TabId = 'grid' | 'today' | 'widgets' | 'reminders' | 'insights' | 'snapshots' | 'settings';
+
+const INITIAL_WIDGETS: Record<WidgetId, WidgetInstanceState> = {
+  'goal-compass': { id: 'goal-compass', open: false, alwaysOnTop: true },
+  'today-tasks': { id: 'today-tasks', open: false, alwaysOnTop: true },
+  'mini-mandala': { id: 'mini-mandala', open: false, alwaysOnTop: false },
+  'streak-pulse': { id: 'streak-pulse', open: false, alwaysOnTop: false },
+  'next-reminders': { id: 'next-reminders', open: false, alwaysOnTop: true },
+  'micro-journal': { id: 'micro-journal', open: false, alwaysOnTop: false },
+};
 
 export function App() {
   const [tab, setTab] = useState<TabId>('grid');
@@ -58,7 +71,9 @@ export function App() {
     fontScale: 'comfortable',
     activeChartId: null,
     picturesDir: '',
+    widgets: INITIAL_WIDGETS,
   });
+  const [widgetStates, setWidgetStates] = useState<Record<WidgetId, WidgetInstanceState>>(INITIAL_WIDGETS);
   const [charts, setCharts] = useState<Chart[]>([]);
   const [activeChartId, setActiveChartId] = useState<number | null>(null);
   const [bundle, setBundle] = useState<ChartBundle | null>(null);
@@ -120,14 +135,16 @@ export function App() {
 
   const refreshAll = useCallback(
     async (preferredChartId?: number, preferLoadedDbSelection = false) => {
-      const [info, loadedSettings, chartList] = await Promise.all([
+      const [info, loadedSettings, chartList, wStates] = await Promise.all([
         window.you.getDatabaseInfo(),
         window.you.getSettings(),
         window.you.listCharts(),
+        window.you.listWidgetStates(),
       ]);
       setDbInfo(info);
       setSettings(loadedSettings);
       setCharts(chartList);
+      setWidgetStates(wStates);
 
       const savedChartId = loadedSettings.activeChartId;
       const chosenId =
@@ -196,10 +213,23 @@ export function App() {
     const offNav = window.you.onNavigateTab((nextTab) => {
       setTab(nextTab as TabId);
     });
+    const offWorkspace = window.you.onWorkspaceUpdated(() => {
+      refreshAll();
+    });
+    const offWidgets = window.you.onWidgetStatesChanged((states) => {
+      setWidgetStates(states);
+    });
+    const offFocusCell = window.you.onFocusCell((cellId) => {
+      setSelectedCellId(cellId);
+      setTab('grid');
+    });
     return () => {
       offDb();
       offNotif();
       offNav();
+      offWorkspace();
+      offWidgets();
+      offFocusCell();
     };
   }, [refreshAll, notifyToast]);
 
@@ -309,6 +339,7 @@ export function App() {
     ? bundle.cells.filter((c) => c.type === 'action' && c.is_active_focus === 1 && c.text.trim()).length
     : 0;
   const enabledRemindersCount = reminders.filter((r) => r.enabled).length;
+  const openWidgetsCount = Object.values(widgetStates).filter((w) => w.open).length;
 
   return (
     <div className="relative flex h-screen w-screen overflow-hidden" style={{ backgroundColor: 'var(--desk-bg)' }}>
@@ -374,6 +405,12 @@ export function App() {
               label: 'Today & Journal',
               icon: CheckSquare,
               badge: focusedTotalCount > 0 ? `${focusedTodayCount}/${focusedTotalCount}` : null,
+            },
+            {
+              id: 'widgets' as const,
+              label: 'Desktop Widgets',
+              icon: LayoutGrid,
+              badge: openWidgetsCount > 0 ? String(openWidgetsCount) : null,
             },
             {
               id: 'reminders' as const,
@@ -601,6 +638,32 @@ export function App() {
             onUpdateHabitNotes={handleUpdateHabitNotes}
             onToggleFocus={(cellId, nextFocus) => handleUpdateCell(cellId, { is_active_focus: nextFocus })}
             onNotifyToast={notifyToast}
+          />
+        )}
+
+        {tab === 'widgets' && (
+          <WidgetsView
+            widgetStates={widgetStates}
+            onOpenWidget={async (id) => {
+              await window.you.openWidget(id);
+              const next = await window.you.listWidgetStates();
+              setWidgetStates(next);
+            }}
+            onCloseWidget={async (id) => {
+              await window.you.closeWidget(id);
+              const next = await window.you.listWidgetStates();
+              setWidgetStates(next);
+            }}
+            onCloseAllWidgets={async () => {
+              await window.you.closeAllWidgets();
+              const next = await window.you.listWidgetStates();
+              setWidgetStates(next);
+            }}
+            onToggleAlwaysOnTop={async (id, nextTop) => {
+              await window.you.setWidgetAlwaysOnTop(id, nextTop);
+              const next = await window.you.listWidgetStates();
+              setWidgetStates(next);
+            }}
           />
         )}
 

@@ -1,5 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { DatabaseInfo, ReminderNotificationEvent, YouApi } from '../shared/types';
+import type {
+  DatabaseInfo,
+  ReminderNotificationEvent,
+  WidgetId,
+  WidgetInstanceState,
+  YouApi,
+} from '../shared/types';
 
 const api: YouApi = {
   // Database & .mmb file operations
@@ -74,6 +80,14 @@ const api: YouApi = {
   requestMicrophoneAccess: () => ipcRenderer.invoke('voice:request-mic'),
   brainstormPillarActions: (params) => ipcRenderer.invoke('ai:brainstorm', params),
 
+  // Desktop Widgets
+  listWidgetStates: () => ipcRenderer.invoke('widgets:list'),
+  openWidget: (widgetId) => ipcRenderer.invoke('widgets:open', widgetId),
+  closeWidget: (widgetId) => ipcRenderer.invoke('widgets:close', widgetId),
+  closeAllWidgets: () => ipcRenderer.invoke('widgets:close-all'),
+  setWidgetAlwaysOnTop: (widgetId, alwaysOnTop) => ipcRenderer.invoke('widgets:set-top', widgetId, alwaysOnTop),
+  focusMainWindow: (tab, cellId) => ipcRenderer.invoke('app:focus-main', tab, cellId),
+
   // External & Events
   openExternalUrl: (url) => ipcRenderer.invoke('app:open-external', url),
   onDatabaseSwitched: (cb) => {
@@ -90,6 +104,21 @@ const api: YouApi = {
     const handler = (_e: unknown, tab: string) => cb(tab);
     ipcRenderer.on('you:navigate-tab', handler);
     return () => ipcRenderer.removeListener('you:navigate-tab', handler);
+  },
+  onWorkspaceUpdated: (cb) => {
+    const handler = () => cb();
+    ipcRenderer.on('you:workspace-updated', handler);
+    return () => ipcRenderer.removeListener('you:workspace-updated', handler);
+  },
+  onWidgetStatesChanged: (cb) => {
+    const handler = (_e: unknown, states: Record<WidgetId, WidgetInstanceState>) => cb(states);
+    ipcRenderer.on('you:widgets-changed', handler);
+    return () => ipcRenderer.removeListener('you:widgets-changed', handler);
+  },
+  onFocusCell: (cb) => {
+    const handler = (_e: unknown, cellId: number) => cb(cellId);
+    ipcRenderer.on('you:focus-cell', handler);
+    return () => ipcRenderer.removeListener('you:focus-cell', handler);
   },
 };
 

@@ -25,7 +25,7 @@ const VALID_THEMES: PaperThemeId[] = [
   'pastel-mandala',
 ];
 
-const VALID_TABS = ['grid', 'today', 'reminders', 'insights', 'snapshots', 'settings'];
+const VALID_TABS = ['grid', 'today', 'widgets', 'reminders', 'insights', 'snapshots', 'settings'];
 
 export interface LlmMessage {
   role: 'system' | 'user' | 'assistant';

@@ -11,7 +11,7 @@ import {
 } from 'electron';
 import fs from 'fs';
 import path from 'path';
-import type { RecentDatabaseEntry } from '../shared/types';
+import type { RecentDatabaseEntry, WidgetId } from '../shared/types';
 import {
   brainstormActionsWithProvider,
   listProviderModels,
@@ -21,11 +21,13 @@ import {
 } from './agent';
 import { YouDatabase } from './database';
 import { ReminderScheduler } from './notifications';
+import { WidgetManager } from './widgets';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let db: YouDatabase;
 let scheduler: ReminderScheduler;
+let widgetManager: WidgetManager;
 let isQuitting = false;
 let pendingOpenFilePath: string | null = null;
 
@@ -135,6 +137,7 @@ function switchDatabase(nextFilePath: string): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('you:db-switched', db.getDatabaseInfo());
   }
+  widgetManager?.broadcastWorkspaceUpdated();
 }
 
 function showAndFocusWindow(): void {
@@ -177,6 +180,13 @@ function refreshTrayMenu(): void {
         click: () => {
           showAndFocusWindow();
           mainWindow?.webContents.send('you:navigate-tab', 'today');
+        },
+      },
+      {
+        label: 'Desktop Widgets',
+        click: () => {
+          showAndFocusWindow();
+          mainWindow?.webContents.send('you:navigate-tab', 'widgets');
         },
       },
       {
@@ -548,42 +558,60 @@ function registerIpcHandlers(): void {
   ipcMain.handle('charts:create', (_e, params) => {
     const created = db.createChart(params);
     refreshTrayMenu();
+    widgetManager?.broadcastWorkspaceUpdated();
     return created;
   });
-  ipcMain.handle('charts:update', (_e, chartId: number, params) => db.updateChart(chartId, params));
+  ipcMain.handle('charts:update', (_e, chartId: number, params) => {
+    const updated = db.updateChart(chartId, params);
+    widgetManager?.broadcastWorkspaceUpdated();
+    return updated;
+  });
   ipcMain.handle('charts:delete', (_e, chartId: number) => {
     db.deleteChart(chartId);
     refreshTrayMenu();
+    widgetManager?.broadcastWorkspaceUpdated();
   });
 
   // Cells
   ipcMain.handle('cells:update', (_e, cellId: number, patch) => {
     const res = db.updateCell(cellId, patch);
     refreshTrayMenu();
+    widgetManager?.broadcastWorkspaceUpdated();
     return res;
   });
-  ipcMain.handle('cells:bulk-color-block', (_e, chartId: number, bx: number, by: number, colorHex: string) =>
-    db.bulkColorBlock(chartId, bx, by, colorHex)
-  );
-  ipcMain.handle('cells:bulk-fill-pillar', (_e, chartId: number, bx: number, by: number, actions: string[]) =>
-    db.bulkFillPillarActions(chartId, bx, by, actions)
-  );
+  ipcMain.handle('cells:bulk-color-block', (_e, chartId: number, bx: number, by: number, colorHex: string) => {
+    const res = db.bulkColorBlock(chartId, bx, by, colorHex);
+    widgetManager?.broadcastWorkspaceUpdated();
+    return res;
+  });
+  ipcMain.handle('cells:bulk-fill-pillar', (_e, chartId: number, bx: number, by: number, actions: string[]) => {
+    const res = db.bulkFillPillarActions(chartId, bx, by, actions);
+    widgetManager?.broadcastWorkspaceUpdated();
+    return res;
+  });
 
   // Habits
   ipcMain.handle('habits:toggle', (_e, cellId: number, date: string, completed?: boolean, notes?: string) => {
     const res = db.toggleHabitLog(cellId, date, completed, notes);
     refreshTrayMenu();
+    widgetManager?.broadcastWorkspaceUpdated();
     return res;
   });
-  ipcMain.handle('habits:notes', (_e, cellId: number, date: string, notes: string) =>
-    db.updateHabitLogNotes(cellId, date, notes)
-  );
+  ipcMain.handle('habits:notes', (_e, cellId: number, date: string, notes: string) => {
+    const res = db.updateHabitLogNotes(cellId, date, notes);
+    widgetManager?.broadcastWorkspaceUpdated();
+    return res;
+  });
   ipcMain.handle('habits:cell-heatmap', (_e, cellId: number, days?: number) => db.getCellHeatmap(cellId, days));
   ipcMain.handle('habits:chart-heatmap', (_e, chartId: number, days?: number) => db.getChartHeatmap(chartId, days));
 
   // Micro-Journal
   ipcMain.handle('journal:get', (_e, chartId: number, date: string) => db.getJournalEntry(chartId, date));
-  ipcMain.handle('journal:save', (_e, chartId: number, date: string, data) => db.saveJournalEntry(chartId, date, data));
+  ipcMain.handle('journal:save', (_e, chartId: number, date: string, data) => {
+    const res = db.saveJournalEntry(chartId, date, data);
+    widgetManager?.broadcastWorkspaceUpdated();
+    return res;
+  });
   ipcMain.handle('journal:list', (_e, chartId: number, limit?: number) => db.listJournalEntries(chartId, limit));
 
   // Snapshots
@@ -595,18 +623,34 @@ function registerIpcHandlers(): void {
   ipcMain.handle('snapshots:restore', (_e, snapshotId: number) => {
     db.restoreSnapshot(snapshotId);
     refreshTrayMenu();
+    widgetManager?.broadcastWorkspaceUpdated();
   });
 
   // Reminders
   ipcMain.handle('reminders:list', (_e, chartId: number) => db.listReminders(chartId));
-  ipcMain.handle('reminders:create', (_e, input) => db.createReminder(input));
-  ipcMain.handle('reminders:update', (_e, id: number, patch) => db.updateReminder(id, patch));
-  ipcMain.handle('reminders:delete', (_e, id: number) => db.deleteReminder(id));
+  ipcMain.handle('reminders:create', (_e, input) => {
+    const res = db.createReminder(input);
+    widgetManager?.broadcastWorkspaceUpdated();
+    return res;
+  });
+  ipcMain.handle('reminders:update', (_e, id: number, patch) => {
+    const res = db.updateReminder(id, patch);
+    widgetManager?.broadcastWorkspaceUpdated();
+    return res;
+  });
+  ipcMain.handle('reminders:delete', (_e, id: number) => {
+    db.deleteReminder(id);
+    widgetManager?.broadcastWorkspaceUpdated();
+  });
   ipcMain.handle('reminders:test', (_e, title?: string, body?: string) => scheduler.sendTest(title, body));
 
   // Settings
   ipcMain.handle('settings:get', () => db.getSettings());
-  ipcMain.handle('settings:update', (_e, patch) => db.updateSettings(patch));
+  ipcMain.handle('settings:update', (_e, patch) => {
+    const res = db.updateSettings(patch);
+    widgetManager?.broadcastWorkspaceUpdated();
+    return res;
+  });
 
   // Exports
   ipcMain.handle('export:svg', async (_e, svgMarkup: string, defaultName: string) => {
@@ -709,6 +753,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('ai:run-agent', async (_e, params) => {
     return runYouAgent(db, params, () => {
       refreshTrayMenu();
+      widgetManager?.broadcastWorkspaceUpdated();
     });
   });
 
@@ -741,6 +786,24 @@ function registerIpcHandlers(): void {
       return brainstormActionsWithProvider(db.getSettings(), params);
     }
   );
+
+  // Desktop Widgets
+  ipcMain.handle('widgets:list', () => widgetManager.getStates());
+  ipcMain.handle('widgets:open', (_e, widgetId: WidgetId) => widgetManager.openWidget(widgetId));
+  ipcMain.handle('widgets:close', (_e, widgetId: WidgetId) => widgetManager.closeWidget(widgetId));
+  ipcMain.handle('widgets:close-all', () => widgetManager.closeAllWidgets());
+  ipcMain.handle('widgets:set-top', (_e, widgetId: WidgetId, alwaysOnTop: boolean) =>
+    widgetManager.setAlwaysOnTop(widgetId, alwaysOnTop)
+  );
+  ipcMain.handle('app:focus-main', (_e, tab?: string, cellId?: number) => {
+    showAndFocusWindow();
+    if (tab && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('you:navigate-tab', tab);
+    }
+    if (typeof cellId === 'number' && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('you:focus-cell', cellId);
+    }
+  });
 
   ipcMain.handle('app:open-external', async (_e, url: string) => {
     if (url.startsWith('https://') || url.startsWith('http://')) {
@@ -799,10 +862,18 @@ if (!gotLock) {
     );
     scheduler.start();
 
+    widgetManager = new WidgetManager(
+      () => db,
+      () => mainWindow,
+      isDev,
+      process.env.VITE_DEV_SERVER_URL
+    );
+
     registerIpcHandlers();
     createApplicationMenu();
     createTray();
     createMainWindow();
+    widgetManager.restoreSavedWidgets();
 
     app.on('activate', () => {
       showAndFocusWindow();
@@ -812,6 +883,7 @@ if (!gotLock) {
   app.on('before-quit', () => {
     isQuitting = true;
     scheduler?.stop();
+    widgetManager?.destroyAllForQuit();
     db?.close();
   });
 
