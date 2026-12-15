@@ -115,7 +115,7 @@
       }
     },
     "dmg": {
-      "title": "YOU — Arrange Your Life",
+      "title": "YOU ${version} (${arch})",
       "icon": "build/icon.icns",
       "iconSize": 100,
       "window": {

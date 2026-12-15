@@ -11,16 +11,22 @@ permissions:
 
 jobs:
   build:
-    name: Build ${{ matrix.os }}
+    name: Build ${{ matrix.name }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
-            platform_flags: --mac dmg --arm64 --x64
-          - os: windows-latest
+          - name: macOS (Apple Silicon)
+            os: macos-latest
+            platform_flags: --mac dmg --arm64
+          - name: macOS (Intel)
+            os: macos-latest
+            platform_flags: --mac dmg --x64
+          - name: Windows
+            os: windows-latest
             platform_flags: --win nsis --x64
-          - os: ubuntu-latest
+          - name: Linux
+            os: ubuntu-latest
             platform_flags: --linux AppImage deb --x64
 
     runs-on: ${{ matrix.os }}
