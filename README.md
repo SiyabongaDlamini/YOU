@@ -2,7 +2,7 @@
   <img src="./public/you-icon.png" alt="YOU Logo" width="96" height="96" />
 </p>
 
-<h1 align="center">YOU — Arrange Your Life</h1>
+<h1 align="center">YOU  Arrange Your Life</h1>
 
 <p align="center">
   <strong>A calm, paper-crafted, open-source desktop studio for the 9×9 Harada Method (Mandala Chart), daily habit execution, and voice-controlled life planning — backed by portable single-file <code>.mmb</code> SQLite databases.</strong>
