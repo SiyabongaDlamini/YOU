@@ -68,6 +68,7 @@ const api: YouApi = {
 
   // YOU Agent & Voice Input
   runAgent: (params) => ipcRenderer.invoke('ai:run-agent', params),
+  resolveAgentApproval: (params) => ipcRenderer.invoke('ai:resolve-approval', params),
   testAiConnection: () => ipcRenderer.invoke('ai:test-connection'),
   listAiModels: () => ipcRenderer.invoke('ai:list-models'),
   transcribeAudio: (wavBase64) => ipcRenderer.invoke('voice:transcribe', wavBase64),

@@ -15,6 +15,7 @@ import type { RecentDatabaseEntry } from '../shared/types';
 import {
   brainstormActionsWithProvider,
   listProviderModels,
+  resolveYouAgentApproval,
   runYouAgent,
   testAiProviderConnection,
   transcribeWavAudio,
@@ -746,6 +747,12 @@ function registerIpcHandlers(): void {
   // YOU Agent (Full Workspace Control), Universal AI Provider & Voice Input
   ipcMain.handle('ai:run-agent', async (_e, params) => {
     return runYouAgent(db, params, () => {
+      notifyAllWorkspaceChanged();
+    });
+  });
+
+  ipcMain.handle('ai:resolve-approval', (_e, params) => {
+    return resolveYouAgentApproval(db, params, () => {
       notifyAllWorkspaceChanged();
     });
   });

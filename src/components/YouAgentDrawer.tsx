@@ -1,11 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   Loader2,
+  MessageSquarePlus,
   Mic,
   Send,
   Settings,
+  ShieldAlert,
   Sparkles,
   Square,
   Trash2,
@@ -87,6 +90,9 @@ export const YouAgentDrawer: React.FC<YouAgentDrawerProps> = ({
   const [voiceLevel, setVoiceLevel] = useState(0);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [lastVoiceEngine, setLastVoiceEngine] = useState<string | null>(null);
+  const [otherOpenForId, setOtherOpenForId] = useState<string | null>(null);
+  const [otherDraft, setOtherDraft] = useState('');
+  const [resolvingProposalId, setResolvingProposalId] = useState<string | null>(null);
 
   const recorderRef = useRef<VoiceRecorder | null>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
@@ -145,13 +151,14 @@ export const YouAgentDrawer: React.FC<YouAgentDrawerProps> = ({
         role: 'assistant',
         content: res.reply || (res.ok ? 'Done.' : res.error || 'Failed to complete request.'),
         actions: res.actions,
+        pendingApproval: res.pendingApproval,
         timestamp: new Date().toISOString(),
       };
       setMessages((prev) => [...prev, assistantMsg]);
 
-      if (res.ok) {
+      if (res.ok && !res.pendingApproval) {
         await onAgentCompleted(res);
-      } else if (res.error) {
+      } else if (!res.ok && res.error) {
         onNotifyToast(res.error, 'error');
       }
     } catch (err: any) {
@@ -169,6 +176,72 @@ export const YouAgentDrawer: React.FC<YouAgentDrawerProps> = ({
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleApprovalDecision = async (
+    messageId: string,
+    proposalId: string,
+    decision: 'approve' | 'reject'
+  ) => {
+    setResolvingProposalId(proposalId);
+    try {
+      const res = await window.you.resolveAgentApproval({ proposalId, decision });
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId && m.pendingApproval
+            ? {
+                ...m,
+                pendingApproval: {
+                  ...m.pendingApproval,
+                  status: decision === 'approve' ? 'approved' : 'rejected',
+                },
+                actions: decision === 'approve' ? [...(m.actions ?? []), ...res.actions] : m.actions,
+              }
+            : m
+        )
+      );
+      if (otherOpenForId === proposalId) {
+        setOtherOpenForId(null);
+        setOtherDraft('');
+      }
+      if (res.ok && decision === 'approve') {
+        await onAgentCompleted(res);
+        onNotifyToast('Approved changes applied (safety backup saved).', 'success');
+      } else if (res.ok && decision === 'reject') {
+        onNotifyToast('Changes declined — your work was not touched.', 'info');
+      } else if (!res.ok && res.error) {
+        onNotifyToast(res.error, 'error');
+      }
+    } finally {
+      setResolvingProposalId(null);
+    }
+  };
+
+  const handleApprovalOtherSubmit = async (
+    messageId: string,
+    proposalId: string,
+    customInstruction: string
+  ) => {
+    const trimmed = customInstruction.trim();
+    if (!trimmed) return;
+    setResolvingProposalId(proposalId);
+    try {
+      await window.you.resolveAgentApproval({ proposalId, decision: 'reject' });
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId && m.pendingApproval
+            ? { ...m, pendingApproval: { ...m.pendingApproval, status: 'revised' } }
+            : m
+        )
+      );
+      setOtherOpenForId(null);
+      setOtherDraft('');
+    } finally {
+      setResolvingProposalId(null);
+    }
+    await sendMessage(
+      `Do NOT apply the previous proposed deletion/overwrite. Instead: ${trimmed}`
+    );
   };
 
   const handleToggleMic = async () => {
@@ -364,6 +437,159 @@ export const YouAgentDrawer: React.FC<YouAgentDrawerProps> = ({
                 <div className="space-y-0.5 leading-relaxed">
                   {m.role === 'assistant' ? renderHumanText(m.content) : m.content}
                 </div>
+
+                {/* IN-CHAT SAFETY APPROVAL CARD (Approve / Don't Approve / Other) */}
+                {m.pendingApproval && (
+                  <div
+                    className="mt-3 rounded-md border p-3"
+                    style={{
+                      backgroundColor: 'var(--paper-elevated)',
+                      borderColor:
+                        m.pendingApproval.status === 'pending'
+                          ? 'var(--accent)'
+                          : m.pendingApproval.status === 'approved'
+                          ? 'var(--done-ink)'
+                          : 'var(--rule-hairline)',
+                    }}
+                  >
+                    <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold" style={{ color: 'var(--accent)' }}>
+                      <ShieldAlert size={13} />
+                      <span>
+                        {m.pendingApproval.status === 'pending'
+                          ? 'Approval Needed Before Editing Your Work'
+                          : m.pendingApproval.status === 'approved'
+                          ? 'Approved & Applied'
+                          : m.pendingApproval.status === 'revised'
+                          ? 'Declined — Sent Your Alternative'
+                          : 'Not Approved — Data Untouched'}
+                      </span>
+                    </div>
+
+                    <ul className="space-y-1 text-[11px]" style={{ color: 'var(--ink)' }}>
+                      {m.pendingApproval.items.map((item, idx) => (
+                        <li key={idx} className="flex items-start gap-1.5">
+                          <span
+                            className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full"
+                            style={{
+                              backgroundColor:
+                                item.severity === 'destructive'
+                                  ? 'var(--accent)'
+                                  : item.severity === 'overwrite'
+                                  ? 'var(--decay-ink)'
+                                  : 'var(--ink-muted)',
+                            }}
+                          />
+                          <span>{item.description}</span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    {m.pendingApproval.status === 'pending' && (
+                      <>
+                        {m.pendingApproval.willAutoSnapshot && (
+                          <p className="mt-2 text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+                            A safety snapshot will be saved to Time Travel automatically before applying.
+                          </p>
+                        )}
+
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={resolvingProposalId === m.pendingApproval.proposalId || busy}
+                            onClick={() =>
+                              handleApprovalDecision(m.id, m.pendingApproval!.proposalId, 'approve')
+                            }
+                            className="flex items-center gap-1 rounded px-2.5 py-1.5 text-[11px] font-semibold transition hover:opacity-90 disabled:opacity-45"
+                            style={{ backgroundColor: 'var(--done-ink)', color: '#FFFFFF' }}
+                          >
+                            <Check size={12} strokeWidth={2.5} />
+                            Approve
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={resolvingProposalId === m.pendingApproval.proposalId || busy}
+                            onClick={() =>
+                              handleApprovalDecision(m.id, m.pendingApproval!.proposalId, 'reject')
+                            }
+                            className="flex items-center gap-1 rounded border px-2.5 py-1.5 text-[11px] font-medium transition hover:opacity-85 disabled:opacity-45"
+                            style={{
+                              backgroundColor: 'var(--paper-bg)',
+                              borderColor: 'var(--rule-strong)',
+                              color: 'var(--ink)',
+                            }}
+                          >
+                            <X size={12} />
+                            Don’t Approve
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={resolvingProposalId === m.pendingApproval.proposalId || busy}
+                            onClick={() => {
+                              const pid = m.pendingApproval!.proposalId;
+                              setOtherOpenForId((curr) => (curr === pid ? null : pid));
+                              setOtherDraft('');
+                            }}
+                            className="flex items-center gap-1 rounded border px-2.5 py-1.5 text-[11px] font-medium transition hover:opacity-85 disabled:opacity-45"
+                            style={{
+                              backgroundColor:
+                                otherOpenForId === m.pendingApproval.proposalId
+                                  ? 'var(--accent-soft)'
+                                  : 'var(--paper-bg)',
+                              borderColor:
+                                otherOpenForId === m.pendingApproval.proposalId
+                                  ? 'var(--accent)'
+                                  : 'var(--rule-hairline)',
+                              color:
+                                otherOpenForId === m.pendingApproval.proposalId
+                                  ? 'var(--accent)'
+                                  : 'var(--ink-secondary)',
+                            }}
+                          >
+                            <MessageSquarePlus size={12} />
+                            Other…
+                          </button>
+                        </div>
+
+                        {otherOpenForId === m.pendingApproval.proposalId && (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              handleApprovalOtherSubmit(
+                                m.id,
+                                m.pendingApproval!.proposalId,
+                                otherDraft
+                              );
+                            }}
+                            className="mt-2.5 flex items-center gap-1.5"
+                          >
+                            <input
+                              autoFocus
+                              value={otherDraft}
+                              onChange={(e) => setOtherDraft(e.target.value)}
+                              placeholder="Tell YOU what to do instead…"
+                              className="flex-1 rounded border px-2.5 py-1.5 text-[11px] outline-none"
+                              style={{
+                                backgroundColor: 'var(--paper-bg)',
+                                borderColor: 'var(--rule-hairline)',
+                                color: 'var(--ink)',
+                              }}
+                            />
+                            <button
+                              type="submit"
+                              disabled={!otherDraft.trim() || busy}
+                              className="rounded px-2.5 py-1.5 text-[11px] font-semibold disabled:opacity-40"
+                              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+                            >
+                              Send
+                            </button>
+                          </form>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
 
                 {m.actions && m.actions.length > 0 && (
                   <div

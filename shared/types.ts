@@ -151,11 +151,25 @@ export interface AgentActionResult {
   error?: string;
 }
 
+export interface AgentPendingActionItem {
+  tool: string;
+  severity: 'destructive' | 'overwrite' | 'normal';
+  description: string;
+}
+
+export interface AgentPendingApproval {
+  proposalId: string;
+  items: AgentPendingActionItem[];
+  willAutoSnapshot: boolean;
+  status: 'pending' | 'approved' | 'rejected' | 'revised';
+}
+
 export interface AgentChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   actions?: AgentActionResult[];
+  pendingApproval?: AgentPendingApproval;
   timestamp: string;
 }
 
@@ -163,6 +177,7 @@ export interface AgentRunResponse {
   ok: boolean;
   reply: string;
   actions: AgentActionResult[];
+  pendingApproval?: AgentPendingApproval;
   activeChartId?: number;
   navigateTab?: string;
   setFullScreen?: boolean;
@@ -315,6 +330,10 @@ export interface YouApi {
     activeChartId: number;
     message: string;
     history: Array<{ role: 'user' | 'assistant'; content: string }>;
+  }) => Promise<AgentRunResponse>;
+  resolveAgentApproval: (params: {
+    proposalId: string;
+    decision: 'approve' | 'reject';
   }) => Promise<AgentRunResponse>;
   testAiConnection: () => Promise<{ ok: boolean; latencyMs?: number; model?: string; error?: string }>;
   listAiModels: () => Promise<{ ok: boolean; models?: string[]; error?: string }>;
