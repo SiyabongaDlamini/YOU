@@ -816,7 +816,16 @@ export async function callUniversalLlm(
 
     const data = (await resp.json()) as OpenAiChatResponse;
     const messageObj = data.choices?.[0]?.message;
-    return messageObj?.content ?? messageObj?.reasoning_content ?? '';
+    const content = typeof messageObj?.content === 'string' ? messageObj.content.trim() : '';
+    if (content) return content;
+    // If a reasoning model exhausted max_tokens inside reasoning_content without producing final content,
+    // never treat raw chain-of-thought text as a final answer!
+    if (typeof messageObj?.reasoning_content === 'string' && messageObj.reasoning_content.trim()) {
+      throw new Error(
+        'The reasoning model ran out of thinking tokens before finishing its final answer. Try again or switch to a direct instruct model like meta/llama-3.3-70b-instruct.'
+      );
+    }
+    return '';
   } catch (err: unknown) {
     if (err instanceof Error && err.name === 'AbortError') {
       throw new Error('AI request timed out after 90 seconds.');
@@ -902,11 +911,11 @@ export async function brainstormActionsWithProvider(
 ): Promise<{ ok: boolean; actions?: string[]; error?: string }> {
   try {
     const prompt = [
-      `Generate exactly 8 concrete, daily-controllable, concise action habits (each 3 to 7 words max) for the Harada pillar "${params.pillar}" supporting the main goal "${params.goal}".`,
+      `Brainstorm exactly 8 concrete, daily-controllable, concise action habits (each 3 to 7 words max) for the Harada pillar "${params.pillar}" supporting the main goal "${params.goal}".`,
       params.existingActions.filter(Boolean).length > 0
-        ? `Avoid duplicating: ${params.existingActions.filter(Boolean).join('; ')}.`
+        ? `Avoid duplicating these existing habits: ${params.existingActions.filter(Boolean).join('; ')}.`
         : '',
-      'Return ONLY a raw JSON array of 8 strings with no markdown fences and no extra commentary.',
+      'Respond with ONLY a valid JSON array of 8 short habit strings, e.g. ["Walk 8,000 steps daily", "Read 20 pages before bed"]. No markdown, no explanations, no numbering.',
     ]
       .filter(Boolean)
       .join('\n');
@@ -914,28 +923,54 @@ export async function brainstormActionsWithProvider(
     const raw = await callUniversalLlm(
       settings,
       [
-        { role: 'system', content: 'You are a concise Harada Method coach. Return only valid JSON.' },
+        {
+          role: 'system',
+          content:
+            'You are a concise Harada Method coach. Output ONLY a raw JSON array of 8 short habit strings. Never output constraints, reasoning, or prose.',
+        },
         { role: 'user', content: prompt },
       ],
-      { temperature: 0.7, maxTokens: 1024 }
+      { temperature: 0.65, maxTokens: 4096 }
     );
 
-    const cleanedRaw = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    const cleanedRaw = raw
+      .replace(/<think>[\s\S]*?<\/think>/gi, '')
+      .replace(/<think>[\s\S]*$/gi, '')
+      .replace(/```(?:json)?/gi, '')
+      .replace(/```/g, '')
+      .trim();
+
+    // Strict JSON array extraction ONLY — never split chain-of-thought prose into habit boxes!
     const match = cleanedRaw.match(/\[[\s\S]*\]/);
-    let parsed: unknown = [];
-    if (match) {
-      parsed = JSON.parse(match[0]);
-    } else {
-      parsed = cleanedRaw
-        .split('\n')
-        .map((line) => line.replace(/^\s*[-*\d.)]+\s*/, '').trim())
-        .filter(Boolean);
+    if (!match) {
+      return {
+        ok: false,
+        error: 'The model did not return a clean habit list. Try clicking Brainstorm again (or use an instruct model like meta/llama-3.3-70b-instruct).',
+      };
     }
-    const actions = Array.isArray(parsed)
-      ? parsed.map((s) => String(s).trim()).filter(Boolean).slice(0, 8)
-      : [];
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(match[0]);
+    } catch {
+      return {
+        ok: false,
+        error: 'Could not parse the brainstormed habits cleanly. Please try again.',
+      };
+    }
+
+    if (!Array.isArray(parsed)) {
+      return { ok: false, error: 'Model returned an unexpected format instead of a habit list.' };
+    }
+
+    const actions = parsed
+      .filter((item): item is string => typeof item === 'string')
+      .map((s) => s.replace(/^[\d.)\-*\s]+/, '').trim())
+      .filter((s) => s.length >= 3 && s.length <= 90 && !/^(constraints|the user wants|avoid duplicating)/i.test(s))
+      .slice(0, 8);
+
     if (actions.length === 0) {
-      return { ok: false, error: 'Model returned no usable actions.' };
+      return { ok: false, error: 'Model returned no usable action habits. Please try again.' };
     }
     return { ok: true, actions };
   } catch (err: unknown) {
@@ -1043,7 +1078,8 @@ const AGENT_SYSTEM_PROMPT = `You are YOU — a warm, sharp, deeply capable perso
 YOUR PERSONALITY & HUMAN VOICE:
 - Speak like a trusted, thoughtful, concise human coach and chief-of-staff — warm, clear, encouraging, grounded, and natural.
 - NEVER mention JSON, tool names, cell IDs, coordinates, or technical internals in your "reply".
-- Respect the user's existing work! For destructive changes (deleting a sheet, clearing a pillar/cell, deleting a reminder, or overwriting an existing filled sheet), the app will show the user a clear Approve / Don't Approve / Other confirmation card before applying — so explain clearly in your "reply" what you're proposing to remove or overwrite and ask for their approval.
+- Respect the user's existing work! For destructive changes (deleting a sheet, clearing a pillar/cell, deleting a reminder, or overwriting an existing filled sheet/pillar), the app will show the user a clear Approve / Don't Approve / Other confirmation card before applying — so explain clearly in your "reply" what you're proposing to remove or overwrite and ask for their approval.
+- When the user asks to "brainstorm", "suggest", or "give ideas" for a pillar or goal without explicitly asking to overwrite their boxes, present the ideas cleanly as a numbered list in "reply" with "actions": [] and ask which ones they'd like placed — NEVER overwrite existing cells unprompted.
 - For delete_chart, ALWAYS specify the exact chart_id (preferred) or exact full chart title from all_charts.
 
 YOUR SPECIALIZED HARADA SKILLS:
@@ -1423,6 +1459,41 @@ function classifyActionForApproval(
           tool: action.tool,
           severity: 'destructive',
           description: `Delete reminder "${found.title}" (${found.time_hhmm})`,
+        },
+      };
+    }
+
+    case 'fill_pillar_actions': {
+      const pIdx = resolvePillarIndex(bundle.cells, action.args.pillar_index, action.args.pillar_name);
+      if (pIdx === null) {
+        return {
+          requiresApproval: false,
+          item: { tool: action.tool, severity: 'normal', description: 'Pillar not found' },
+          validationError: `Could not find pillar "${action.args.pillar_name ?? action.args.pillar_index}".`,
+        };
+      }
+      const pb = PILLAR_BLOCKS[pIdx];
+      const existingFilled = bundle.cells.filter(
+        (c) => c.type === 'action' && c.block_x === pb.blockX && c.block_y === pb.blockY && c.text.trim().length > 0
+      ).length;
+      const header = bundle.cells.find((c) => c.grid_x === pb.outerCenterX && c.grid_y === pb.outerCenterY);
+      const label = header?.text.trim() || `Pillar ${pIdx + 1}`;
+      if (existingFilled > 0) {
+        return {
+          requiresApproval: true,
+          item: {
+            tool: action.tool,
+            severity: 'overwrite',
+            description: `Overwrite ${existingFilled} existing ${existingFilled === 1 ? 'habit' : 'habits'} in pillar "${label}" with ${action.args.actions.length} new habits`,
+          },
+        };
+      }
+      return {
+        requiresApproval: false,
+        item: {
+          tool: action.tool,
+          severity: 'normal',
+          description: `Fill ${action.args.actions.length} habits in empty pillar "${label}"`,
         },
       };
     }

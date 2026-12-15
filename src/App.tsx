@@ -583,10 +583,6 @@ export function App() {
             onCreateQuickReminder={handleCreateQuickReminder}
             onNavigateReminders={() => setTab('reminders')}
             onOpenAgent={() => setAgentOpen(true)}
-            onBulkFillPillar={async (bx, by, actions) => {
-              await window.you.bulkFillPillarActions(bundle.chart.id, bx, by, actions);
-              await loadChartDetails(bundle.chart.id, selectedDate);
-            }}
             onNotifyToast={notifyToast}
           />
         )}

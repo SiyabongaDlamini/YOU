@@ -12,11 +12,14 @@ import {
   Mic,
   Minimize2,
   Palette,
+  Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
   Star,
+  X,
 } from 'lucide-react';
 import { PILLAR_BLOCKS } from '../../shared/grid';
 import type { CellWithStats, Chart, PaperThemeId, PillarTelemetry, Reminder } from '../../shared/types';
@@ -48,12 +51,27 @@ interface MandalaGridViewProps {
   onCreateQuickReminder: (cell: CellWithStats, timeHHMM: string) => Promise<void>;
   onNavigateReminders: () => void;
   onOpenAgent: () => void;
-  onBulkFillPillar: (blockX: number, blockY: number, actions: string[]) => Promise<void>;
   onNotifyToast: (
     msg: string,
     tone?: 'info' | 'success' | 'error',
     action?: { label: string; onClick: () => void }
   ) => void;
+}
+
+interface BrainstormIdeaItem {
+  id: string;
+  text: string;
+  placedSlotNumber?: number;
+}
+
+interface BrainstormPadState {
+  blockKey: string;
+  bx: number;
+  by: number;
+  pillarName: string;
+  ideas: BrainstormIdeaItem[];
+  loading: boolean;
+  error?: string;
 }
 
 export const MandalaGridView: React.FC<MandalaGridViewProps> = ({
@@ -75,7 +93,6 @@ export const MandalaGridView: React.FC<MandalaGridViewProps> = ({
   onCreateQuickReminder,
   onNavigateReminders,
   onOpenAgent,
-  onBulkFillPillar,
   onNotifyToast,
 }) => {
   const [focusMode, setFocusMode] = useState(false);
@@ -90,6 +107,7 @@ export const MandalaGridView: React.FC<MandalaGridViewProps> = ({
   const [savingPicture, setSavingPicture] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [brainstorming, setBrainstorming] = useState(false);
+  const [brainstormPad, setBrainstormPad] = useState<BrainstormPadState | null>(null);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(chart.title);
   const [subtitleDraft, setSubtitleDraft] = useState(chart.subtitle);
@@ -100,6 +118,15 @@ export const MandalaGridView: React.FC<MandalaGridViewProps> = ({
     setTitleDraft(chart.title);
     setSubtitleDraft(chart.subtitle);
   }, [chart.id, chart.title, chart.subtitle]);
+
+  useEffect(() => {
+    if (!zoomedBlock) {
+      setBrainstormPad(null);
+      return;
+    }
+    const key = `${zoomedBlock.bx},${zoomedBlock.by}`;
+    setBrainstormPad((prev) => (prev && prev.blockKey === key ? prev : null));
+  }, [zoomedBlock, chart.id]);
 
   useEffect(() => {
     const close = (e: MouseEvent) => {
@@ -180,7 +207,10 @@ export const MandalaGridView: React.FC<MandalaGridViewProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       const inInput =
-        target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
+        target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable;
 
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
@@ -199,6 +229,10 @@ export const MandalaGridView: React.FC<MandalaGridViewProps> = ({
         }
         if (inspectorOpen) {
           onCloseInspector();
+          return;
+        }
+        if (brainstormPad) {
+          setBrainstormPad(null);
           return;
         }
         if (zoomedBlock) {
@@ -256,6 +290,7 @@ export const MandalaGridView: React.FC<MandalaGridViewProps> = ({
     colorPickerState,
     editingCellId,
     inspectorOpen,
+    brainstormPad,
     zoomedBlock,
     isFullScreen,
     cellMap,
@@ -337,34 +372,163 @@ export const MandalaGridView: React.FC<MandalaGridViewProps> = ({
     }, 120);
   };
 
+  // The 8 outer action slots for the currently zoomed pillar (in reading order 1..8)
+  const zoomedActionSlots = useMemo(() => {
+    if (!zoomedBlock || (zoomedBlock.bx === 1 && zoomedBlock.by === 1)) return [];
+    const slots: Array<{ slotNumber: number; cell: CellWithStats }> = [];
+    let num = 1;
+    for (let ly = 0; ly < 3; ly++) {
+      for (let lx = 0; lx < 3; lx++) {
+        if (lx === 1 && ly === 1) continue;
+        const cell = cellMap.get(`${zoomedBlock.bx * 3 + lx},${zoomedBlock.by * 3 + ly}`);
+        if (cell) {
+          slots.push({ slotNumber: num, cell });
+        }
+        num++;
+      }
+    }
+    return slots;
+  }, [zoomedBlock, cellMap]);
+
+  const emptyZoomedSlots = useMemo(
+    () => zoomedActionSlots.filter((s) => !s.cell.text.trim()),
+    [zoomedActionSlots]
+  );
+
   const handleBrainstormZoomedPillar = async () => {
     if (!zoomedBlock || (zoomedBlock.bx === 1 && zoomedBlock.by === 1)) return;
+    const bx = zoomedBlock.bx;
+    const by = zoomedBlock.by;
+    const blockKey = `${bx},${by}`;
     const coreCell = cellMap.get('4,4');
-    const centerCell = cellMap.get(`${zoomedBlock.bx * 3 + 1},${zoomedBlock.by * 3 + 1}`);
+    const centerCell = cellMap.get(`${bx * 3 + 1},${by * 3 + 1}`);
+    const pillarName = centerCell?.text.trim() || 'Life Pillar';
     const existing: string[] = [];
     for (let ly = 0; ly < 3; ly++) {
       for (let lx = 0; lx < 3; lx++) {
         if (lx === 1 && ly === 1) continue;
-        const c = cellMap.get(`${zoomedBlock.bx * 3 + lx},${zoomedBlock.by * 3 + ly}`);
+        const c = cellMap.get(`${bx * 3 + lx},${by * 3 + ly}`);
         if (c?.text.trim()) existing.push(c.text.trim());
       }
     }
     setBrainstorming(true);
+    setBrainstormPad({
+      blockKey,
+      bx,
+      by,
+      pillarName,
+      ideas: [],
+      loading: true,
+    });
     try {
       const res = await window.you.brainstormPillarActions({
         goal: coreCell?.text || chart.title,
-        pillar: centerCell?.text || 'Life Pillar',
+        pillar: pillarName,
         existingActions: existing,
       });
       if (res.ok && res.actions && res.actions.length > 0) {
-        await onBulkFillPillar(zoomedBlock.bx, zoomedBlock.by, res.actions);
-        onNotifyToast(`Filled ${res.actions.length} offline AI actions for "${centerCell?.text || 'Pillar'}".`, 'success');
+        const stamp = Date.now();
+        setBrainstormPad({
+          blockKey,
+          bx,
+          by,
+          pillarName,
+          ideas: res.actions.map((text, idx) => ({
+            id: `${stamp}-${idx}`,
+            text,
+          })),
+          loading: false,
+        });
+        onNotifyToast(
+          `Brainstormed ${res.actions.length} ideas on the separate pad — your grid boxes were not changed.`,
+          'success'
+        );
       } else {
-        onNotifyToast(res.error || 'Offline AI could not generate actions.', 'error');
+        const errMsg = res.error || 'AI could not generate habit ideas. Please try again.';
+        setBrainstormPad({
+          blockKey,
+          bx,
+          by,
+          pillarName,
+          ideas: [],
+          loading: false,
+          error: errMsg,
+        });
+        onNotifyToast(errMsg, 'error');
       }
     } finally {
       setBrainstorming(false);
     }
+  };
+
+  const handlePlaceIdeaInNextEmpty = async (idea: BrainstormIdeaItem) => {
+    const nextEmpty = emptyZoomedSlots[0];
+    if (!nextEmpty) {
+      onNotifyToast('All 8 boxes in this pillar are already filled. Use "Replace box…" to swap a specific box.', 'info');
+      return;
+    }
+    await onUpdateCell(nextEmpty.cell.id, { text: idea.text });
+    setBrainstormPad((prev) =>
+      prev
+        ? {
+            ...prev,
+            ideas: prev.ideas.map((it) =>
+              it.id === idea.id ? { ...it, placedSlotNumber: nextEmpty.slotNumber } : it
+            ),
+          }
+        : null
+    );
+  };
+
+  const handlePlaceIdeaInSpecificSlot = async (idea: BrainstormIdeaItem, slotNumber: number) => {
+    const target = zoomedActionSlots.find((s) => s.slotNumber === slotNumber);
+    if (!target) return;
+    await onUpdateCell(target.cell.id, { text: idea.text });
+    setBrainstormPad((prev) =>
+      prev
+        ? {
+            ...prev,
+            ideas: prev.ideas.map((it) =>
+              it.id === idea.id ? { ...it, placedSlotNumber: slotNumber } : it
+            ),
+          }
+        : null
+    );
+  };
+
+  const handleFillEmptyBoxesOnly = async () => {
+    if (!brainstormPad || emptyZoomedSlots.length === 0) return;
+    const unplaced = brainstormPad.ideas.filter((it) => !it.placedSlotNumber);
+    if (unplaced.length === 0) return;
+
+    const count = Math.min(emptyZoomedSlots.length, unplaced.length);
+    const placedMap = new Map<string, number>();
+    for (let i = 0; i < count; i++) {
+      const slot = emptyZoomedSlots[i];
+      const idea = unplaced[i];
+      await onUpdateCell(slot.cell.id, { text: idea.text });
+      placedMap.set(idea.id, slot.slotNumber);
+    }
+    setBrainstormPad((prev) =>
+      prev
+        ? {
+            ...prev,
+            ideas: prev.ideas.map((it) =>
+              placedMap.has(it.id) ? { ...it, placedSlotNumber: placedMap.get(it.id) } : it
+            ),
+          }
+        : null
+    );
+    onNotifyToast(
+      `Added ${count} ${count === 1 ? 'idea' : 'ideas'} into empty ${count === 1 ? 'box' : 'boxes'} (existing habits untouched).`,
+      'success'
+    );
+  };
+
+  const handleDismissBrainstormIdea = (ideaId: string) => {
+    setBrainstormPad((prev) =>
+      prev ? { ...prev, ideas: prev.ideas.filter((it) => it.id !== ideaId) } : null
+    );
   };
 
   const getCellStyle = (cell: CellWithStats, isZoomed = false): React.CSSProperties => {
@@ -927,7 +1091,11 @@ export const MandalaGridView: React.FC<MandalaGridViewProps> = ({
         ) : (
           /* STANDARD PAPER SHEET ON DESK MODE (or Zoomed 3x3 Pillar Card) */
           <div className="flex-1 overflow-auto p-5 md:p-7">
-            <div className="print-sheet-wrapper mx-auto max-w-[980px]">
+            <div
+              className={`print-sheet-wrapper mx-auto ${
+                zoomedBlock && brainstormPad ? 'max-w-[1160px]' : 'max-w-[980px]'
+              }`}
+            >
               <div className="paper-sheet relative rounded-[4px] p-5 md:p-7">
                 {/* Architectural Corner Crop Marks */}
                 <span
@@ -1072,6 +1240,7 @@ export const MandalaGridView: React.FC<MandalaGridViewProps> = ({
                         <button
                           onClick={handleBrainstormZoomedPillar}
                           disabled={brainstorming}
+                          title="Draft 8 habit ideas on a separate scratchpad — never overwrites your boxes"
                           className="flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition hover:opacity-85 disabled:opacity-50"
                           style={{
                             backgroundColor: 'var(--accent-soft)',
@@ -1080,28 +1249,306 @@ export const MandalaGridView: React.FC<MandalaGridViewProps> = ({
                           }}
                         >
                           <Sparkles size={13} />
-                          {brainstorming ? 'Brainstorming…' : 'AI: Brainstorm 8 Actions'}
+                          {brainstorming ? 'Brainstorming…' : 'AI: Brainstorm Ideas'}
                         </button>
                       )}
                     </div>
 
-                    {/* Spacious 3x3 Grid */}
+                    {/* Spacious 3x3 Grid + Optional Separate Brainstorm Scratchpad */}
                     <div
-                      className="mx-auto grid max-w-[700px] grid-cols-3 border-2"
-                      style={{
-                        borderColor: 'var(--rule-strong)',
-                        backgroundColor: 'var(--rule-hairline)',
-                        gap: 1.5,
-                      }}
+                      className={
+                        brainstormPad
+                          ? 'grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]'
+                          : ''
+                      }
                     >
-                      {[0, 1, 2].map((ly) =>
-                        [0, 1, 2].map((lx) => {
-                          const gx = zoomedBlock.bx * 3 + lx;
-                          const gy = zoomedBlock.by * 3 + ly;
-                          const cell = cellMap.get(`${gx},${gy}`);
-                          if (!cell) return <div key={`${gx}-${gy}`} />;
-                          return renderCellContent(cell, true);
-                        })
+                      <div
+                        className={`grid grid-cols-3 border-2 ${
+                          brainstormPad ? 'w-full' : 'mx-auto max-w-[700px]'
+                        }`}
+                        style={{
+                          borderColor: 'var(--rule-strong)',
+                          backgroundColor: 'var(--rule-hairline)',
+                          gap: 1.5,
+                        }}
+                      >
+                        {[0, 1, 2].map((ly) =>
+                          [0, 1, 2].map((lx) => {
+                            const gx = zoomedBlock.bx * 3 + lx;
+                            const gy = zoomedBlock.by * 3 + ly;
+                            const cell = cellMap.get(`${gx},${gy}`);
+                            if (!cell) return <div key={`${gx}-${gy}`} />;
+                            return renderCellContent(cell, true);
+                          })
+                        )}
+                      </div>
+
+                      {/* SEPARATE BRAINSTORM SCRATCHPAD — never auto-overwrites cells */}
+                      {brainstormPad && (
+                        <aside
+                          className="no-print flex flex-col rounded-lg border border-dashed p-4"
+                          style={{
+                            backgroundColor: 'var(--paper-muted)',
+                            borderColor: 'var(--accent)',
+                          }}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <Sparkles size={12} style={{ color: 'var(--accent)' }} />
+                                <span
+                                  className="text-[10px] font-semibold uppercase tracking-[0.14em]"
+                                  style={{ color: 'var(--accent)' }}
+                                >
+                                  Brainstorm Pad
+                                </span>
+                              </div>
+                              <h3
+                                className="mt-0.5 truncate font-serif text-base font-semibold"
+                                style={{ color: 'var(--ink)' }}
+                              >
+                                {brainstormPad.pillarName}
+                              </h3>
+                              <p className="mt-0.5 text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                                Separate scratchpad — pick ideas to add; existing boxes stay safe.
+                              </p>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={handleBrainstormZoomedPillar}
+                                disabled={brainstorming}
+                                title="Generate a fresh batch of ideas"
+                                className="flex h-7 w-7 items-center justify-center rounded border transition hover:opacity-80 disabled:opacity-40"
+                                style={{
+                                  backgroundColor: 'var(--paper-elevated)',
+                                  borderColor: 'var(--rule-hairline)',
+                                  color: 'var(--ink-secondary)',
+                                }}
+                              >
+                                <RefreshCw size={12} className={brainstorming ? 'animate-spin' : ''} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setBrainstormPad(null)}
+                                title="Close Brainstorm Pad"
+                                className="flex h-7 w-7 items-center justify-center rounded border transition hover:opacity-80"
+                                style={{
+                                  backgroundColor: 'var(--paper-elevated)',
+                                  borderColor: 'var(--rule-hairline)',
+                                  color: 'var(--ink-secondary)',
+                                }}
+                              >
+                                <X size={13} />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Open slots status & safe "Fill Empty Only" action */}
+                          {!brainstormPad.loading && !brainstormPad.error && brainstormPad.ideas.length > 0 && (
+                            <div
+                              className="mt-3 flex items-center justify-between gap-2 border-y py-2"
+                              style={{ borderColor: 'var(--rule-hairline)' }}
+                            >
+                              <span className="font-mono text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
+                                {emptyZoomedSlots.length}/8 boxes open
+                              </span>
+                              <button
+                                type="button"
+                                onClick={handleFillEmptyBoxesOnly}
+                                disabled={
+                                  emptyZoomedSlots.length === 0 ||
+                                  brainstormPad.ideas.every((it) => Boolean(it.placedSlotNumber))
+                                }
+                                className="rounded px-2.5 py-1 text-[11px] font-semibold transition hover:opacity-90 disabled:opacity-40"
+                                style={{
+                                  backgroundColor: 'var(--accent)',
+                                  color: 'var(--accent-text)',
+                                }}
+                                title={
+                                  emptyZoomedSlots.length === 0
+                                    ? 'No empty boxes left — existing habits are protected'
+                                    : 'Fill only blank boxes; never overwrites existing habits'
+                                }
+                              >
+                                Fill Empty Boxes Only
+                              </button>
+                            </div>
+                          )}
+
+                          {/* Body: Loading, Error, or Idea Cards */}
+                          <div className="mt-3 flex flex-col gap-2">
+                            {brainstormPad.loading ? (
+                              <div
+                                className="rounded-md border p-4 text-center text-xs"
+                                style={{
+                                  backgroundColor: 'var(--paper-elevated)',
+                                  borderColor: 'var(--rule-hairline)',
+                                  color: 'var(--ink-secondary)',
+                                }}
+                              >
+                                <Sparkles
+                                  size={16}
+                                  className="mx-auto mb-2 animate-pulse"
+                                  style={{ color: 'var(--accent)' }}
+                                />
+                                Drafting 8 habit ideas on scratch paper…
+                                <div className="mt-1 text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+                                  Nothing on your sheet will be overwritten.
+                                </div>
+                              </div>
+                            ) : brainstormPad.error ? (
+                              <div
+                                className="rounded-md border p-3 text-xs"
+                                style={{
+                                  backgroundColor: 'var(--paper-elevated)',
+                                  borderColor: 'var(--decay-ink)',
+                                  color: 'var(--ink)',
+                                }}
+                              >
+                                <div className="font-medium" style={{ color: 'var(--decay-ink)' }}>
+                                  Could not draft ideas
+                                </div>
+                                <p className="mt-1 text-[11px] leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
+                                  {brainstormPad.error}
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={handleBrainstormZoomedPillar}
+                                  className="mt-2.5 rounded border px-2.5 py-1 text-[11px] font-medium transition hover:opacity-85"
+                                  style={{
+                                    backgroundColor: 'var(--accent-soft)',
+                                    borderColor: 'var(--accent)',
+                                    color: 'var(--accent)',
+                                  }}
+                                >
+                                  Try Again
+                                </button>
+                              </div>
+                            ) : brainstormPad.ideas.length === 0 ? (
+                              <div
+                                className="rounded-md border p-4 text-center text-xs"
+                                style={{
+                                  backgroundColor: 'var(--paper-elevated)',
+                                  borderColor: 'var(--rule-hairline)',
+                                  color: 'var(--ink-muted)',
+                                }}
+                              >
+                                All ideas cleared. Click Regenerate for fresh suggestions.
+                              </div>
+                            ) : (
+                              brainstormPad.ideas.map((idea, index) => (
+                                <div
+                                  key={idea.id}
+                                  className="rounded-md border p-2.5 transition"
+                                  style={{
+                                    backgroundColor: 'var(--paper-elevated)',
+                                    borderColor: idea.placedSlotNumber
+                                      ? 'var(--done-ink)'
+                                      : 'var(--rule-hairline)',
+                                    opacity: idea.placedSlotNumber ? 0.72 : 1,
+                                  }}
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="flex items-start gap-2 min-w-0">
+                                      <span
+                                        className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-semibold"
+                                        style={{
+                                          backgroundColor: 'var(--paper-muted)',
+                                          color: 'var(--ink-muted)',
+                                        }}
+                                      >
+                                        {index + 1}
+                                      </span>
+                                      <span
+                                        className="text-xs font-medium leading-snug break-words"
+                                        style={{ color: 'var(--ink)' }}
+                                      >
+                                        {idea.text}
+                                      </span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDismissBrainstormIdea(idea.id)}
+                                      title="Dismiss idea"
+                                      className="shrink-0 rounded p-0.5 opacity-55 transition hover:opacity-100"
+                                      style={{ color: 'var(--ink-muted)' }}
+                                    >
+                                      <X size={12} />
+                                    </button>
+                                  </div>
+
+                                  <div className="mt-2 flex items-center justify-between gap-1.5 pl-6">
+                                    {idea.placedSlotNumber ? (
+                                      <span
+                                        className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                        style={{
+                                          backgroundColor: 'var(--done-bg)',
+                                          color: 'var(--done-ink)',
+                                        }}
+                                      >
+                                        <Check size={10} />
+                                        Placed in Box {idea.placedSlotNumber}
+                                      </span>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => handlePlaceIdeaInNextEmpty(idea)}
+                                        disabled={emptyZoomedSlots.length === 0}
+                                        className="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold transition hover:opacity-85 disabled:opacity-40"
+                                        style={{
+                                          backgroundColor: 'var(--accent-soft)',
+                                          borderColor: 'var(--accent)',
+                                          color: 'var(--accent)',
+                                        }}
+                                        title={
+                                          emptyZoomedSlots.length > 0
+                                            ? `Place in next empty box (Box ${emptyZoomedSlots[0].slotNumber})`
+                                            : 'All 8 boxes are filled — pick a specific box to replace'
+                                        }
+                                      >
+                                        <Plus size={10} />
+                                        Add to Empty
+                                      </button>
+                                    )}
+
+                                    <select
+                                      aria-label="Place in specific box"
+                                      value=""
+                                      onChange={(e) => {
+                                        const slotNum = Number(e.target.value);
+                                        if (slotNum >= 1 && slotNum <= 8) {
+                                          handlePlaceIdeaInSpecificSlot(idea, slotNum);
+                                        }
+                                      }}
+                                      className="max-w-[135px] cursor-pointer rounded border px-1.5 py-0.5 text-[10px] outline-none"
+                                      style={{
+                                        backgroundColor: 'var(--paper-bg)',
+                                        borderColor: 'var(--rule-hairline)',
+                                        color: 'var(--ink-secondary)',
+                                      }}
+                                    >
+                                      <option value="">Replace box…</option>
+                                      {zoomedActionSlots.map((slot) => {
+                                        const preview = slot.cell.text.trim();
+                                        const shortText = preview
+                                          ? preview.length > 18
+                                            ? `${preview.slice(0, 18)}…`
+                                            : preview
+                                          : '(empty)';
+                                        return (
+                                          <option key={slot.slotNumber} value={slot.slotNumber}>
+                                            Box {slot.slotNumber}: {shortText}
+                                          </option>
+                                        );
+                                      })}
+                                    </select>
+                                  </div>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        </aside>
                       )}
                     </div>
                   </div>
