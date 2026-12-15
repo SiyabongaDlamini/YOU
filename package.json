@@ -1,7 +1,7 @@
 {
   "name": "you-harada",
   "productName": "YOU",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "YOU — Arrange your life. Local-first, paper-crafted 9x9 Harada Method & habit execution desktop app with portable .mmb SQLite databases.",
   "author": {
     "name": "Siyabonga Dlamini",
@@ -53,6 +53,7 @@
     "appId": "org.youapp.harada",
     "productName": "YOU",
     "copyright": "Copyright © 2026 YOU Contributors (GPL-3.0)",
+    "afterPack": "scripts/after-pack.js",
     "publish": [
       {
         "provider": "github",
@@ -95,6 +96,10 @@
         {
           "from": "build/you-speech",
           "to": "you-speech"
+        },
+        {
+          "from": "build/you-widget-reload",
+          "to": "you-widget-reload"
         }
       ],
       "target": [
@@ -111,7 +116,15 @@
       "identity": null,
       "extendInfo": {
         "NSMicrophoneUsageDescription": "YOU uses your microphone so you can speak commands directly to your YOU Agent.",
-        "NSSpeechRecognitionUsageDescription": "YOU uses macOS speech recognition so you can talk to your YOU Agent without needing a separate transcription API key."
+        "NSSpeechRecognitionUsageDescription": "YOU uses macOS speech recognition so you can talk to your YOU Agent without needing a separate transcription API key.",
+        "CFBundleURLTypes": [
+          {
+            "CFBundleURLName": "YOU Deep Link",
+            "CFBundleURLSchemes": [
+              "youapp"
+            ]
+          }
+        ]
       }
     },
     "dmg": {

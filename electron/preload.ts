@@ -86,6 +86,7 @@ const api: YouApi = {
   closeWidget: (widgetId) => ipcRenderer.invoke('widgets:close', widgetId),
   closeAllWidgets: () => ipcRenderer.invoke('widgets:close-all'),
   setWidgetAlwaysOnTop: (widgetId, alwaysOnTop) => ipcRenderer.invoke('widgets:set-top', widgetId, alwaysOnTop),
+  syncNativeMacWidgets: () => ipcRenderer.invoke('widgets:sync-native'),
   focusMainWindow: (tab, cellId) => ipcRenderer.invoke('app:focus-main', tab, cellId),
 
   // External & Events

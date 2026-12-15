@@ -44,7 +44,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Compile universal macOS native speech helper
+      - name: Compile universal macOS native speech & WidgetKit extension
         if: runner.os == 'macOS'
         run: |
           swiftc -O -target arm64-apple-macosx12.0 -framework Speech -framework Foundation native/you-speech.swift -o build/you-speech-arm64
@@ -52,6 +52,8 @@ jobs:
           lipo -create build/you-speech-arm64 build/you-speech-x64 -output build/you-speech
           chmod +x build/you-speech
           rm -f build/you-speech-arm64 build/you-speech-x64
+          chmod +x scripts/build-mac-widgets.sh
+          ./scripts/build-mac-widgets.sh universal
 
       - name: Typecheck & build app
         run: |

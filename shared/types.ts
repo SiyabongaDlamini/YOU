@@ -351,6 +351,7 @@ export interface YouApi {
   closeWidget: (widgetId: WidgetId) => Promise<void>;
   closeAllWidgets: () => Promise<void>;
   setWidgetAlwaysOnTop: (widgetId: WidgetId, alwaysOnTop: boolean) => Promise<WidgetInstanceState>;
+  syncNativeMacWidgets: () => Promise<{ ok: boolean; error?: string }>;
   focusMainWindow: (tab?: string, cellId?: number) => Promise<void>;
 
   // External links & App events

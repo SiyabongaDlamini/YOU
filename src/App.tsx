@@ -664,6 +664,7 @@ export function App() {
               const next = await window.you.listWidgetStates();
               setWidgetStates(next);
             }}
+            onNotifyToast={notifyToast}
           />
         )}
 

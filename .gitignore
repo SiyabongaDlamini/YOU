@@ -3,6 +3,8 @@ dist/
 dist-electron/
 release/
 build/you-speech
+build/you-widget-reload
+build/YOUWidgets.appex/
 *.mmb
 *.mmb-wal
 *.mmb-shm

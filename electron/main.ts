@@ -20,6 +20,7 @@ import {
   transcribeWavAudio,
 } from './agent';
 import { YouDatabase } from './database';
+import { registerMacWidgetExtension, syncNativeMacWidgets } from './macWidgetSync';
 import { ReminderScheduler } from './notifications';
 import { WidgetManager } from './widgets';
 
@@ -125,6 +126,14 @@ function getResourcePath(fileName: string): string {
   return path.join(__dirname, '../../build', fileName);
 }
 
+function notifyAllWorkspaceChanged(): void {
+  refreshTrayMenu();
+  widgetManager?.broadcastWorkspaceUpdated();
+  if (db) {
+    syncNativeMacWidgets(db, getResourcePath('you-widget-reload'));
+  }
+}
+
 function switchDatabase(nextFilePath: string): void {
   const defaultPath = getDefaultDbPath();
   const nextDb = new YouDatabase(nextFilePath, defaultPath);
@@ -138,6 +147,7 @@ function switchDatabase(nextFilePath: string): void {
     mainWindow.webContents.send('you:db-switched', db.getDatabaseInfo());
   }
   widgetManager?.broadcastWorkspaceUpdated();
+  syncNativeMacWidgets(db, getResourcePath('you-widget-reload'));
 }
 
 function showAndFocusWindow(): void {
@@ -557,49 +567,45 @@ function registerIpcHandlers(): void {
   ipcMain.handle('charts:bundle', (_e, chartId: number, refDate?: string) => db.getChartBundle(chartId, refDate));
   ipcMain.handle('charts:create', (_e, params) => {
     const created = db.createChart(params);
-    refreshTrayMenu();
-    widgetManager?.broadcastWorkspaceUpdated();
+    notifyAllWorkspaceChanged();
     return created;
   });
   ipcMain.handle('charts:update', (_e, chartId: number, params) => {
     const updated = db.updateChart(chartId, params);
-    widgetManager?.broadcastWorkspaceUpdated();
+    notifyAllWorkspaceChanged();
     return updated;
   });
   ipcMain.handle('charts:delete', (_e, chartId: number) => {
     db.deleteChart(chartId);
-    refreshTrayMenu();
-    widgetManager?.broadcastWorkspaceUpdated();
+    notifyAllWorkspaceChanged();
   });
 
   // Cells
   ipcMain.handle('cells:update', (_e, cellId: number, patch) => {
     const res = db.updateCell(cellId, patch);
-    refreshTrayMenu();
-    widgetManager?.broadcastWorkspaceUpdated();
+    notifyAllWorkspaceChanged();
     return res;
   });
   ipcMain.handle('cells:bulk-color-block', (_e, chartId: number, bx: number, by: number, colorHex: string) => {
     const res = db.bulkColorBlock(chartId, bx, by, colorHex);
-    widgetManager?.broadcastWorkspaceUpdated();
+    notifyAllWorkspaceChanged();
     return res;
   });
   ipcMain.handle('cells:bulk-fill-pillar', (_e, chartId: number, bx: number, by: number, actions: string[]) => {
     const res = db.bulkFillPillarActions(chartId, bx, by, actions);
-    widgetManager?.broadcastWorkspaceUpdated();
+    notifyAllWorkspaceChanged();
     return res;
   });
 
   // Habits
   ipcMain.handle('habits:toggle', (_e, cellId: number, date: string, completed?: boolean, notes?: string) => {
     const res = db.toggleHabitLog(cellId, date, completed, notes);
-    refreshTrayMenu();
-    widgetManager?.broadcastWorkspaceUpdated();
+    notifyAllWorkspaceChanged();
     return res;
   });
   ipcMain.handle('habits:notes', (_e, cellId: number, date: string, notes: string) => {
     const res = db.updateHabitLogNotes(cellId, date, notes);
-    widgetManager?.broadcastWorkspaceUpdated();
+    notifyAllWorkspaceChanged();
     return res;
   });
   ipcMain.handle('habits:cell-heatmap', (_e, cellId: number, days?: number) => db.getCellHeatmap(cellId, days));
@@ -609,7 +615,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('journal:get', (_e, chartId: number, date: string) => db.getJournalEntry(chartId, date));
   ipcMain.handle('journal:save', (_e, chartId: number, date: string, data) => {
     const res = db.saveJournalEntry(chartId, date, data);
-    widgetManager?.broadcastWorkspaceUpdated();
+    notifyAllWorkspaceChanged();
     return res;
   });
   ipcMain.handle('journal:list', (_e, chartId: number, limit?: number) => db.listJournalEntries(chartId, limit));
@@ -622,25 +628,24 @@ function registerIpcHandlers(): void {
   ipcMain.handle('snapshots:delete', (_e, snapshotId: number) => db.deleteSnapshot(snapshotId));
   ipcMain.handle('snapshots:restore', (_e, snapshotId: number) => {
     db.restoreSnapshot(snapshotId);
-    refreshTrayMenu();
-    widgetManager?.broadcastWorkspaceUpdated();
+    notifyAllWorkspaceChanged();
   });
 
   // Reminders
   ipcMain.handle('reminders:list', (_e, chartId: number) => db.listReminders(chartId));
   ipcMain.handle('reminders:create', (_e, input) => {
     const res = db.createReminder(input);
-    widgetManager?.broadcastWorkspaceUpdated();
+    notifyAllWorkspaceChanged();
     return res;
   });
   ipcMain.handle('reminders:update', (_e, id: number, patch) => {
     const res = db.updateReminder(id, patch);
-    widgetManager?.broadcastWorkspaceUpdated();
+    notifyAllWorkspaceChanged();
     return res;
   });
   ipcMain.handle('reminders:delete', (_e, id: number) => {
     db.deleteReminder(id);
-    widgetManager?.broadcastWorkspaceUpdated();
+    notifyAllWorkspaceChanged();
   });
   ipcMain.handle('reminders:test', (_e, title?: string, body?: string) => scheduler.sendTest(title, body));
 
@@ -648,7 +653,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('settings:get', () => db.getSettings());
   ipcMain.handle('settings:update', (_e, patch) => {
     const res = db.updateSettings(patch);
-    widgetManager?.broadcastWorkspaceUpdated();
+    notifyAllWorkspaceChanged();
     return res;
   });
 
@@ -752,8 +757,7 @@ function registerIpcHandlers(): void {
   // YOU Agent (Full Workspace Control), Universal AI Provider & Voice Input
   ipcMain.handle('ai:run-agent', async (_e, params) => {
     return runYouAgent(db, params, () => {
-      refreshTrayMenu();
-      widgetManager?.broadcastWorkspaceUpdated();
+      notifyAllWorkspaceChanged();
     });
   });
 
@@ -787,7 +791,7 @@ function registerIpcHandlers(): void {
     }
   );
 
-  // Desktop Widgets
+  // Desktop Widgets + Native macOS WidgetKit Sync
   ipcMain.handle('widgets:list', () => widgetManager.getStates());
   ipcMain.handle('widgets:open', (_e, widgetId: WidgetId) => widgetManager.openWidget(widgetId));
   ipcMain.handle('widgets:close', (_e, widgetId: WidgetId) => widgetManager.closeWidget(widgetId));
@@ -795,6 +799,14 @@ function registerIpcHandlers(): void {
   ipcMain.handle('widgets:set-top', (_e, widgetId: WidgetId, alwaysOnTop: boolean) =>
     widgetManager.setAlwaysOnTop(widgetId, alwaysOnTop)
   );
+  ipcMain.handle('widgets:sync-native', async () => {
+    syncNativeMacWidgets(db, getResourcePath('you-widget-reload'));
+    if (process.platform === 'darwin' && app.isPackaged) {
+      const appBundle = path.resolve(app.getPath('exe'), '../../..');
+      return registerMacWidgetExtension(appBundle);
+    }
+    return { ok: true };
+  });
   ipcMain.handle('app:focus-main', (_e, tab?: string, cellId?: number) => {
     showAndFocusWindow();
     if (tab && mainWindow && !mainWindow.isDestroyed()) {
@@ -811,6 +823,21 @@ function registerIpcHandlers(): void {
     }
   });
 }
+
+// Handle deep links from native macOS WidgetKit widgets (youapp://open?tab=today)
+app.on('open-url', (event, urlStr) => {
+  event.preventDefault();
+  try {
+    const parsed = new URL(urlStr);
+    const tab = parsed.searchParams.get('tab');
+    showAndFocusWindow();
+    if (tab && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('you:navigate-tab', tab);
+    }
+  } catch {
+    showAndFocusWindow();
+  }
+});
 
 // Handle macOS double-click on .mmb file
 app.on('open-file', (event, filePath) => {
@@ -874,6 +901,11 @@ if (!gotLock) {
     createTray();
     createMainWindow();
     widgetManager.restoreSavedWidgets();
+    syncNativeMacWidgets(db, getResourcePath('you-widget-reload'));
+    if (process.platform === 'darwin' && app.isPackaged) {
+      const appBundle = path.resolve(app.getPath('exe'), '../../..');
+      registerMacWidgetExtension(appBundle).catch(() => {});
+    }
 
     app.on('activate', () => {
       showAndFocusWindow();

@@ -11,6 +11,7 @@ import {
   Pin,
   PinOff,
   Power,
+  RefreshCw,
   Sparkles,
 } from 'lucide-react';
 import type { WidgetId, WidgetInstanceState } from '../../shared/types';
@@ -21,6 +22,7 @@ interface WidgetsViewProps {
   onCloseWidget: (id: WidgetId) => Promise<void>;
   onCloseAllWidgets: () => Promise<void>;
   onToggleAlwaysOnTop: (id: WidgetId, next: boolean) => Promise<void>;
+  onNotifyToast: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
 const WIDGET_CATALOG: Array<{
@@ -93,8 +95,24 @@ export const WidgetsView: React.FC<WidgetsViewProps> = ({
   onCloseWidget,
   onCloseAllWidgets,
   onToggleAlwaysOnTop,
+  onNotifyToast,
 }) => {
+  const [syncingNative, setSyncingNative] = React.useState(false);
   const activeCount = Object.values(widgetStates).filter((w) => w.open).length;
+
+  const handleSyncNative = async () => {
+    setSyncingNative(true);
+    try {
+      const res = await window.you.syncNativeMacWidgets();
+      if (res.ok) {
+        onNotifyToast('Synced & registered all 5 YOU widgets with macOS Widget Gallery!', 'success');
+      } else {
+        onNotifyToast(res.error || 'Could not register macOS widgets.', 'error');
+      }
+    } finally {
+      setSyncingNative(false);
+    }
+  };
 
   const handleLaunchEssentialSet = async () => {
     await onOpenWidget('goal-compass');
@@ -149,9 +167,41 @@ export const WidgetsView: React.FC<WidgetsViewProps> = ({
 
       <div className="flex-1 overflow-auto p-6 md:p-8">
         <div className="mx-auto max-w-[1040px] space-y-5">
+          {/* OFFICIAL NATIVE MACOS WIDGET GALLERY CARD */}
+          <div
+            className="paper-sheet rounded-[6px] border p-5"
+            style={{ borderColor: 'var(--accent)', backgroundColor: 'var(--paper-elevated)' }}
+          >
+            <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+              <div>
+                <div
+                  className="text-[10px] font-semibold uppercase tracking-[0.16em]"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  Native macOS WidgetKit Extension Included
+                </div>
+                <h2 className="mt-0.5 font-serif text-lg font-semibold" style={{ color: 'var(--ink)' }}>
+                  Add YOU to the Official macOS Desktop & Notification Center
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
+                  Right-click anywhere on your Mac Desktop → <strong>Edit Widgets…</strong> → search <strong>“YOU”</strong> to drag any of our 5 native paper widgets (<em>Goal Compass</em>, <em>Today’s Focus Habits</em>, <em>Mini 9×9 Sheet</em>, <em>Streak Pulse &amp; Heatmap</em>, and <em>Reminders &amp; Micro-Journal</em>) directly onto your wallpaper or Notification Center.
+                </p>
+              </div>
+              <button
+                onClick={handleSyncNative}
+                disabled={syncingNative}
+                className="flex shrink-0 items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-semibold transition hover:opacity-90 disabled:opacity-50"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+              >
+                <RefreshCw size={13} className={syncingNative ? 'animate-spin' : ''} />
+                {syncingNative ? 'Syncing…' : 'Sync macOS Widgets'}
+              </button>
+            </div>
+          </div>
+
           <div className="paper-sheet rounded-[4px] p-5">
             <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
-              Pin tactile paper widgets right onto your desktop so your main goal, daily focus tasks, streaks, reminders, and micro-journal stay effortlessly visible while you work. Drag any widget by its top bar, resize freely, toggle <strong>Always on Top</strong>, and every change stays live-synced with your <code>.mmb</code> vault and active paper theme.
+              <strong>Cross-Platform Floating Desk Widgets (macOS, Windows &amp; Linux):</strong> You can also launch interactive floating paper cards below if you want Always-on-Top checklist check-offs or sticky micro-journal editing while working in other apps.
             </p>
           </div>
 
