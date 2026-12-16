@@ -425,7 +425,7 @@ export const CellInspector: React.FC<CellInspectorProps> = ({
             ) : (
               cellReminders.length === 0 && (
                 <p className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                  Schedule a daily macOS notification for this habit.
+                  Schedule a daily desktop notification for this habit.
                 </p>
               )
             )}

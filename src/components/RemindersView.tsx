@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { ALL_DAYS } from '../../shared/grid';
 import type { AppSettings, CellWithStats, Chart, DayKey, Reminder } from '../../shared/types';
+import { NOTIFICATION_CENTER_NAME, TRAY_NAME } from '../utils/platform';
 
 interface RemindersViewProps {
   chart: Chart;
@@ -64,7 +65,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
   const handleTestNotification = async () => {
     const res = await window.you.sendTestNotification();
     if (res.ok) {
-      onNotifyToast('Test notification sent! Check your macOS Notification Center.', 'success');
+      onNotifyToast(`Test notification sent! Check your ${NOTIFICATION_CENTER_NAME}.`, 'success');
     } else {
       onNotifyToast(res.error || 'Could not send notification.', 'error');
     }
@@ -521,7 +522,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
             </form>
 
             <p className="mt-4 text-[11px] leading-relaxed" style={{ color: 'var(--ink-muted)' }}>
-              Tip: Closing the YOU window keeps it resting quietly in your macOS menu bar so your scheduled notifications continue firing on time.
+              Tip: Closing the YOU window keeps it resting quietly in your {TRAY_NAME} so reminders fire on time — and any reminder missed while your computer was asleep catches up automatically when you wake up.
             </p>
           </section>
         </div>

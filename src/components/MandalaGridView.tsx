@@ -22,10 +22,12 @@ import {
   X,
 } from 'lucide-react';
 import { PILLAR_BLOCKS } from '../../shared/grid';
+import { STARTER_TEMPLATES } from '../../shared/templates';
 import type { CellWithStats, Chart, PaperThemeId, PillarTelemetry, Reminder } from '../../shared/types';
 import { PAPER_THEMES, type PaperTheme } from '../themes';
 import { BOX_COLOR_SWATCHES, getReadableInkForHex, isCustomHexColor } from '../utils/cellColors';
 import { buildChartSvg, svgToPngDataUrl } from '../utils/exportChart';
+import { FILE_MANAGER_NAME, IS_MAC, MOD_KEY } from '../utils/platform';
 import { CellInspector } from './CellInspector';
 
 interface MandalaGridViewProps {
@@ -51,6 +53,7 @@ interface MandalaGridViewProps {
   onCreateQuickReminder: (cell: CellWithStats, timeHHMM: string) => Promise<void>;
   onNavigateReminders: () => void;
   onOpenAgent: () => void;
+  onApplyStarterTemplate: (templateId: string) => Promise<void>;
   onNotifyToast: (
     msg: string,
     tone?: 'info' | 'success' | 'error',
@@ -93,9 +96,12 @@ export const MandalaGridView: React.FC<MandalaGridViewProps> = ({
   onCreateQuickReminder,
   onNavigateReminders,
   onOpenAgent,
+  onApplyStarterTemplate,
   onNotifyToast,
 }) => {
   const [focusMode, setFocusMode] = useState(false);
+  const [dismissedQuickStart, setDismissedQuickStart] = useState(false);
+  const [applyingTemplateId, setApplyingTemplateId] = useState<string | null>(null);
   const [zoomedBlock, setZoomedBlock] = useState<{ bx: number; by: number } | null>(null);
   const [editingCellId, setEditingCellId] = useState<number | null>(null);
   const [editingDraft, setEditingDraft] = useState('');
@@ -307,9 +313,9 @@ export const MandalaGridView: React.FC<MandalaGridViewProps> = ({
       const dataUrl = await svgToPngDataUrl(svg, 1.5);
       const res = await window.you.savePictureToFolder(dataUrl, chart.title);
       if (res.ok && res.filePath) {
-        const fileName = res.filePath.split('/').pop() || 'picture.png';
+        const fileName = res.filePath.split(/[\\/]/).pop() || 'picture.png';
         onNotifyToast(`Picture saved to Pictures folder (${fileName})`, 'success', {
-          label: 'Show in Finder',
+          label: `Show in ${FILE_MANAGER_NAME}`,
           onClick: () => window.you.revealPathInFinder(res.filePath!),
         });
       } else {
@@ -867,10 +873,10 @@ export const MandalaGridView: React.FC<MandalaGridViewProps> = ({
     <div className="flex h-full min-h-0 flex-1 overflow-hidden">
       {/* Main Desk + Paper Sheet Canvas */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Top Paper Toolbar — ultra-slim & traffic-light padded in Full Screen */}
+        {/* Top Paper Toolbar — ultra-slim & traffic-light padded on macOS Full Screen */}
         <header
           className={`no-print titlebar-drag flex shrink-0 items-center justify-between border-b ${
-            isFullScreen ? 'py-2 pl-20 pr-4' : 'px-6 py-3'
+            isFullScreen ? (IS_MAC ? 'py-2 pl-20 pr-4' : 'py-2 px-4') : 'px-6 py-3'
           }`}
           style={{
             backgroundColor: 'var(--sidebar-bg)',
@@ -1057,7 +1063,7 @@ export const MandalaGridView: React.FC<MandalaGridViewProps> = ({
                 borderColor: 'var(--accent)',
                 color: 'var(--accent)',
               }}
-              title="Open YOU Agent with Voice Control (⌘K)"
+              title={`Open YOU Agent with Voice Control (${MOD_KEY}K)`}
             >
               <Mic size={13} />
               {!isFullScreen && 'YOU Agent'}
@@ -1187,6 +1193,76 @@ export const MandalaGridView: React.FC<MandalaGridViewProps> = ({
                     </div>
                   </div>
                 </div>
+
+                {/* 5-Minute Quick Start Strip — shown ONLY on completely blank sheets so new users get value in seconds */}
+                {!zoomedBlock && !dismissedQuickStart && stats.filled === 0 && !cells.some((c) => c.type === 'core' && c.text.trim()) && (
+                  <div
+                    className="no-print mb-4 rounded-md border border-dashed p-3.5"
+                    style={{ backgroundColor: 'var(--paper-muted)', borderColor: 'var(--accent)' }}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em]" style={{ color: 'var(--accent)' }}>
+                          <Sparkles size={11} />
+                          5-Minute Quick Start · Blank Sheet
+                        </div>
+                        <p className="mt-0.5 text-xs" style={{ color: 'var(--ink-secondary)' }}>
+                          Pick a 1-click editable Harada blueprint to see your 9×9 grid & Today Check Sheet come alive immediately — or click any square to write from scratch.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setDismissedQuickStart(true)}
+                        className="rounded px-2 py-0.5 text-[11px] transition hover:opacity-80"
+                        style={{ color: 'var(--ink-muted)' }}
+                        title="Keep blank paper"
+                      >
+                        Start blank ×
+                      </button>
+                    </div>
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                      {STARTER_TEMPLATES.map((tpl) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          disabled={applyingTemplateId !== null}
+                          onClick={async () => {
+                            setApplyingTemplateId(tpl.id);
+                            try {
+                              await onApplyStarterTemplate(tpl.id);
+                            } finally {
+                              setApplyingTemplateId(null);
+                            }
+                          }}
+                          className="rounded-md border px-3 py-1.5 text-left transition hover:opacity-85 disabled:opacity-50"
+                          style={{
+                            backgroundColor: 'var(--paper-elevated)',
+                            borderColor: 'var(--rule-hairline)',
+                          }}
+                        >
+                          <div className="text-xs font-semibold" style={{ color: 'var(--ink)' }}>
+                            {applyingTemplateId === tpl.id ? 'Applying…' : tpl.name}
+                          </div>
+                          <div className="text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+                            {tpl.tagline}
+                          </div>
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={onOpenAgent}
+                        className="rounded-md border px-3 py-2 text-xs font-semibold transition hover:opacity-90"
+                        style={{
+                          backgroundColor: 'var(--accent-soft)',
+                          borderColor: 'var(--accent)',
+                          color: 'var(--accent)',
+                        }}
+                      >
+                        Build Custom With YOU Agent ({MOD_KEY}K)
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* EITHER 9x9 GOD VIEW OR ZOOMED 3x3 PILLAR VIEW */}
                 {!zoomedBlock ? (

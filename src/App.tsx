@@ -10,6 +10,7 @@ import {
   History,
   Mic,
   Plus,
+  RefreshCw,
   Settings,
   Sparkles,
   Trash2,
@@ -25,6 +26,7 @@ import type {
   PaperThemeId,
   Reminder,
   Snapshot,
+  UpdateCheckResult,
 } from '../shared/types';
 import { InsightsView } from './components/InsightsView';
 import { MandalaGridView } from './components/MandalaGridView';
@@ -34,6 +36,7 @@ import { SnapshotsView } from './components/SnapshotsView';
 import { TodayView } from './components/TodayView';
 import { YouAgentDrawer } from './components/YouAgentDrawer';
 import { applyThemeToDocument, getThemeById, PAPER_THEMES } from './themes';
+import { IS_MAC, MOD_KEY } from './utils/platform';
 
 type TabId = 'grid' | 'today' | 'reminders' | 'insights' | 'snapshots' | 'settings';
 
@@ -75,6 +78,9 @@ export function App() {
   // New Sheet modal (clean blank sheet — zero mock templates)
   const [showNewChartModal, setShowNewChartModal] = useState(false);
   const [newChartTitle, setNewChartTitle] = useState('');
+  const [appVersion, setAppVersion] = useState('1.4.0');
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
 
   // Toast feedback (with optional action button like "Show in Finder")
   const [toast, setToast] = useState<{
@@ -175,7 +181,42 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Listen to Electron Main events (double-clicked .mmb, notification clicks, menu shortcuts)
+  useEffect(() => {
+    window.you
+      .getAppMeta()
+      .then((meta) => {
+        if (meta?.version) setAppVersion(meta.version);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleCheckForUpdates = useCallback(
+    async (silent = false) => {
+      setCheckingUpdates(true);
+      try {
+        const res = await window.you.checkForUpdates();
+        setUpdateInfo(res);
+        if (res.status === 'update-available') {
+          notifyToast(`YOU v${res.latestVersion} is available!`, 'info', {
+            label: 'Download Update',
+            onClick: () => window.you.openExternalUrl(res.downloadUrl || res.releaseUrl),
+          });
+        } else if (res.status === 'up-to-date' && !silent) {
+          notifyToast(`You're up to date on YOU v${res.currentVersion}.`, 'success');
+        } else if (res.status === 'error' && !silent) {
+          notifyToast(res.error || 'Could not check for updates right now.', 'error', {
+            label: 'Open Releases',
+            onClick: () => window.you.openExternalUrl(res.releaseUrl),
+          });
+        }
+      } finally {
+        setCheckingUpdates(false);
+      }
+    },
+    [notifyToast]
+  );
+
+  // Listen to Electron Main events (double-clicked .mmb, notification clicks, missed wake reminders, updates)
   useEffect(() => {
     const offDb = window.you.onDatabaseSwitched((info) => {
       setDbInfo(info);
@@ -195,6 +236,29 @@ export function App() {
       }
       notifyToast(`Reminder: ${ev.title}`, 'info');
     });
+    const offMissed = window.you.onMissedReminders((items) => {
+      if (!items || items.length === 0) return;
+      const summary =
+        items.length === 1
+          ? `Missed ${items[0].time_hhmm} reminder: ${items[0].title}`
+          : `You missed ${items.length} reminders while away (${items
+              .slice(0, 2)
+              .map((i) => `${i.time_hhmm} ${i.title}`)
+              .join(', ')})`;
+      notifyToast(summary, 'info', {
+        label: 'Open Today',
+        onClick: () => setTab('today'),
+      });
+    });
+    const offUpdate = window.you.onUpdateStatus((res) => {
+      setUpdateInfo(res);
+      if (res.status === 'update-available') {
+        notifyToast(`New update available: YOU v${res.latestVersion}`, 'info', {
+          label: 'View Update',
+          onClick: () => setTab('settings'),
+        });
+      }
+    });
     const offNav = window.you.onNavigateTab((nextTab) => {
       setTab(nextTab as TabId);
     });
@@ -204,6 +268,8 @@ export function App() {
     return () => {
       offDb();
       offNotif();
+      offMissed();
+      offUpdate();
       offNav();
       offExternalUpdate();
     };
@@ -330,8 +396,8 @@ export function App() {
           borderColor: 'var(--rule-hairline)',
         }}
       >
-        {/* macOS Traffic Lights Clearance + Brand Header */}
-        <div className="titlebar-drag px-4 pt-9 pb-4">
+        {/* macOS Traffic Lights Clearance (macOS only) + Brand Header */}
+        <div className={`titlebar-drag px-4 pb-4 ${IS_MAC ? 'pt-9' : 'pt-4'}`}>
           <div className="titlebar-no-drag flex items-center gap-2.5">
             <img
               src="./you-icon.png"
@@ -370,7 +436,7 @@ export function App() {
             </span>
             <span className="flex items-center gap-1 font-mono text-[10px]">
               <Mic size={11} />
-              ⌘K
+              {MOD_KEY}K
             </span>
           </button>
           {[
@@ -546,6 +612,39 @@ export function App() {
               </button>
             </div>
           </div>
+
+          {/* Quiet Version & Check for Updates Button */}
+          <button
+            type="button"
+            onClick={() => {
+              if (updateInfo?.status === 'update-available') {
+                setTab('settings');
+              } else {
+                handleCheckForUpdates(false);
+              }
+            }}
+            disabled={checkingUpdates}
+            className="flex w-full items-center justify-between rounded-md border px-2.5 py-1.5 text-[10px] font-medium transition hover:opacity-85 disabled:opacity-60"
+            style={{
+              backgroundColor:
+                updateInfo?.status === 'update-available' ? 'var(--accent-soft)' : 'var(--paper-bg)',
+              borderColor:
+                updateInfo?.status === 'update-available' ? 'var(--accent)' : 'var(--rule-hairline)',
+              color:
+                updateInfo?.status === 'update-available' ? 'var(--accent)' : 'var(--ink-muted)',
+            }}
+            title="Check GitHub Releases for the latest YOU desktop version"
+          >
+            <span className="font-mono">v{appVersion}</span>
+            <span className="flex items-center gap-1 font-semibold">
+              <RefreshCw size={10} className={checkingUpdates ? 'animate-spin' : ''} />
+              {checkingUpdates
+                ? 'Checking…'
+                : updateInfo?.status === 'update-available'
+                ? `Update v${updateInfo.latestVersion}`
+                : 'Check Updates'}
+            </span>
+          </button>
         </div>
       </aside>
       )}
@@ -589,6 +688,15 @@ export function App() {
             onCreateQuickReminder={handleCreateQuickReminder}
             onNavigateReminders={() => setTab('reminders')}
             onOpenAgent={() => setAgentOpen(true)}
+            onApplyStarterTemplate={async (templateId) => {
+              const res = await window.you.applyStarterTemplate(bundle.chart.id, templateId);
+              if (res.ok) {
+                await refreshAll(bundle.chart.id);
+                notifyToast('Starter blueprint applied! Click any box to customize it.', 'success');
+              } else {
+                notifyToast(res.error || 'Could not apply blueprint.', 'error');
+              }
+            }}
             onNotifyToast={notifyToast}
           />
         )}
@@ -671,6 +779,10 @@ export function App() {
           <SettingsView
             settings={settings}
             dbInfo={dbInfo}
+            appVersion={appVersion}
+            updateInfo={updateInfo}
+            checkingUpdates={checkingUpdates}
+            onCheckForUpdates={() => handleCheckForUpdates(false)}
             onUpdateSettings={handleUpdateSettings}
             onRefreshAll={() => refreshAll(undefined, true)}
             onNotifyToast={notifyToast}
@@ -707,7 +819,7 @@ export function App() {
                   style={{ backgroundColor: 'var(--paper-bg)', borderColor: 'var(--rule-hairline)', color: 'var(--ink)' }}
                 />
                 <p className="mt-1.5 text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                  Creates a fresh, clean 9×9 paper sheet. You can write directly inside any square or ask <strong>YOU Agent</strong> (⌘K) by voice to build it with you.
+                  Creates a fresh, clean 9×9 paper sheet. You can write directly inside any square or ask <strong>YOU Agent</strong> ({MOD_KEY}K) by voice to build it with you.
                 </p>
               </div>
 

@@ -12,7 +12,9 @@ import {
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import type { McpStatusInfo, RecentDatabaseEntry } from '../shared/types';
+import { PILLAR_BLOCKS, formatDateISO } from '../shared/grid';
+import { STARTER_TEMPLATES } from '../shared/templates';
+import type { McpStatusInfo, RecentDatabaseEntry, UpdateCheckResult } from '../shared/types';
 import {
   brainstormActionsWithProvider,
   listProviderModels,
@@ -25,12 +27,19 @@ import { YouDatabase } from './database';
 import { registerMacWidgetExtension, syncNativeMacWidgets } from './macWidgetSync';
 import { DEFAULT_MCP_PORT, YouMcpHttpServer } from './mcpHttpServer';
 import { ReminderScheduler } from './notifications';
+import { checkForAppUpdates } from './updater';
+
+// Required on Windows 10/11 so native Electron notifications display in Action Center
+if (process.platform === 'win32') {
+  app.setAppUserModelId('org.youapp.harada');
+}
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let db: YouDatabase;
 let scheduler: ReminderScheduler;
 let mcpServer: YouMcpHttpServer | null = null;
+let lastUpdateResult: UpdateCheckResult | null = null;
 let isQuitting = false;
 let pendingOpenFilePath: string | null = null;
 
@@ -294,21 +303,57 @@ function refreshTrayMenu(): void {
   }
 }
 
+function showOpenDialogSafe(options: Electron.OpenDialogOptions) {
+  return mainWindow && !mainWindow.isDestroyed()
+    ? dialog.showOpenDialog(mainWindow, options)
+    : dialog.showOpenDialog(options);
+}
+
+function showSaveDialogSafe(options: Electron.SaveDialogOptions) {
+  return mainWindow && !mainWindow.isDestroyed()
+    ? dialog.showSaveDialog(mainWindow, options)
+    : dialog.showSaveDialog(options);
+}
+
+async function runUpdateCheckAndNotify(broadcastEvenIfUpToDate = false): Promise<UpdateCheckResult> {
+  const result = await checkForAppUpdates(app.getVersion(), process.platform, process.arch);
+  lastUpdateResult = result;
+  if (
+    mainWindow &&
+    !mainWindow.isDestroyed() &&
+    (broadcastEvenIfUpToDate || result.status === 'update-available')
+  ) {
+    mainWindow.webContents.send('you:update-status', result);
+  }
+  return result;
+}
+
 function createTray(): void {
   if (tray) return;
-  const iconPath = getResourcePath('trayTemplate.png');
-  let icon = nativeImage.createEmpty();
-  if (fs.existsSync(iconPath)) {
-    icon = nativeImage.createFromPath(iconPath);
+  try {
+    let icon = nativeImage.createEmpty();
     if (process.platform === 'darwin') {
-      icon.setTemplateImage(true);
+      const templatePath = getResourcePath('trayTemplate.png');
+      if (fs.existsSync(templatePath)) {
+        icon = nativeImage.createFromPath(templatePath);
+        icon.setTemplateImage(true);
+      }
+    } else {
+      // On Windows & Linux, monochrome black template icons disappear on dark taskbars/panels — use full-color icon
+      const colorIconPath = getResourcePath('icon.png');
+      if (fs.existsSync(colorIconPath)) {
+        icon = nativeImage.createFromPath(colorIconPath).resize({ width: 20, height: 20 });
+      }
     }
+    tray = new Tray(icon);
+    tray.on('click', () => {
+      showAndFocusWindow();
+    });
+    refreshTrayMenu();
+  } catch (err) {
+    console.warn('[YOU] System tray unavailable on this desktop environment:', err);
+    tray = null;
   }
-  tray = new Tray(icon);
-  tray.on('click', () => {
-    showAndFocusWindow();
-  });
-  refreshTrayMenu();
 }
 
 function createApplicationMenu(): void {
@@ -320,6 +365,14 @@ function createApplicationMenu(): void {
             label: 'YOU',
             submenu: [
               { role: 'about' as const, label: 'About YOU' },
+              {
+                label: 'Check for Updates…',
+                click: () => {
+                  showAndFocusWindow();
+                  mainWindow?.webContents.send('you:navigate-tab', 'settings');
+                  runUpdateCheckAndNotify(true).catch(() => {});
+                },
+              },
               { type: 'separator' as const },
               {
                 label: 'Settings & Themes...',
@@ -383,8 +436,30 @@ function createApplicationMenu(): void {
             handleExportBackup();
           },
         },
+        ...(!isMac
+          ? [
+              { type: 'separator' as const },
+              {
+                label: 'Settings & Themes...',
+                accelerator: 'CmdOrCtrl+,',
+                click: () => {
+                  showAndFocusWindow();
+                  mainWindow?.webContents.send('you:navigate-tab', 'settings');
+                },
+              },
+            ]
+          : []),
         { type: 'separator' },
-        isMac ? { role: 'close' } : { role: 'quit' },
+        isMac
+          ? { role: 'close' as const }
+          : {
+              label: 'Quit YOU',
+              accelerator: 'CmdOrCtrl+Q',
+              click: () => {
+                isQuitting = true;
+                app.quit();
+              },
+            },
       ],
     },
     {
@@ -439,6 +514,25 @@ function createApplicationMenu(): void {
       label: 'Window',
       submenu: [{ role: 'minimize' }, { role: 'zoom' }, ...(isMac ? [{ role: 'front' as const }] : [])],
     },
+    {
+      label: 'Help',
+      submenu: [
+        {
+          label: 'Check for Updates…',
+          click: () => {
+            showAndFocusWindow();
+            mainWindow?.webContents.send('you:navigate-tab', 'settings');
+            runUpdateCheckAndNotify(true).catch(() => {});
+          },
+        },
+        {
+          label: 'YOU Releases on GitHub',
+          click: () => {
+            shell.openExternal('https://github.com/SiyabongaDlamini/YOU/releases');
+          },
+        },
+      ],
+    },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -469,9 +563,17 @@ function createMainWindow(): void {
     mainWindow.loadFile(path.join(__dirname, '../../dist/index.html'));
   }
 
+  mainWindow.webContents.on('did-finish-load', () => {
+    if (lastUpdateResult && lastUpdateResult.status === 'update-available' && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('you:update-status', lastUpdateResult);
+    }
+  });
+
   mainWindow.on('close', (event) => {
     const keepInTray = db ? db.getSettings().keepInTray : true;
-    if (!isQuitting && keepInTray && process.platform === 'darwin') {
+    // Keep resting in Menu Bar (macOS) or System Tray (Windows/Linux when tray is active)
+    // so reminders & live MCP continue running reliably!
+    if (!isQuitting && keepInTray && (process.platform === 'darwin' || tray !== null)) {
       event.preventDefault();
       mainWindow?.hide();
     }
@@ -483,7 +585,7 @@ function createMainWindow(): void {
 }
 
 async function handleOpenDatabase(): Promise<{ canceled: boolean; filePath?: string; error?: string }> {
-  const result = await dialog.showOpenDialog(mainWindow ?? undefined!, {
+  const result = await showOpenDialogSafe({
     title: 'Open YOU Database (.mmb)',
     filters: [
       { name: 'YOU Mandala Database (.mmb)', extensions: ['mmb'] },
@@ -501,7 +603,7 @@ async function handleOpenDatabase(): Promise<{ canceled: boolean; filePath?: str
 }
 
 async function handleCreateDatabase(): Promise<{ canceled: boolean; filePath?: string; error?: string }> {
-  const result = await dialog.showSaveDialog(mainWindow ?? undefined!, {
+  const result = await showSaveDialogSafe({
     title: 'Create New YOU Database (.mmb)',
     defaultPath: path.join(app.getPath('documents'), 'my-life.mmb'),
     filters: [{ name: 'YOU Mandala Database (.mmb)', extensions: ['mmb'] }],
@@ -517,7 +619,7 @@ async function handleCreateDatabase(): Promise<{ canceled: boolean; filePath?: s
 }
 
 async function handleMoveDatabaseToFolder(): Promise<{ canceled: boolean; filePath?: string; error?: string }> {
-  const result = await dialog.showOpenDialog(mainWindow ?? undefined!, {
+  const result = await showOpenDialogSafe({
     title: 'Choose Folder for Your Live .mmb Database',
     defaultPath: path.dirname(db.getFilePath()),
     properties: ['openDirectory', 'createDirectory'],
@@ -545,7 +647,7 @@ async function handleMoveDatabaseToFolder(): Promise<{ canceled: boolean; filePa
 
 async function handleExportBackup(): Promise<{ canceled: boolean; filePath?: string; error?: string }> {
   const stamp = new Date().toISOString().slice(0, 10);
-  const result = await dialog.showSaveDialog(mainWindow ?? undefined!, {
+  const result = await showSaveDialogSafe({
     title: 'Export Flash-Drive Backup (.mmb)',
     defaultPath: path.join(app.getPath('desktop'), `you-backup-${stamp}.mmb`),
     filters: [{ name: 'YOU Mandala Database (.mmb)', extensions: ['mmb'] }],
@@ -582,7 +684,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('db:export-encrypted', async (_e, passphrase: string) => {
     const stamp = new Date().toISOString().slice(0, 10);
-    const result = await dialog.showSaveDialog(mainWindow ?? undefined!, {
+    const result = await showSaveDialogSafe({
       title: 'Export Encrypted Backup (.mmb.enc)',
       defaultPath: path.join(app.getPath('desktop'), `you-locked-${stamp}.mmb.enc`),
       filters: [{ name: 'Encrypted YOU Backup (.mmb.enc)', extensions: ['enc'] }],
@@ -598,14 +700,14 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('db:import-encrypted', async (_e, passphrase: string) => {
-    const openRes = await dialog.showOpenDialog(mainWindow ?? undefined!, {
+    const openRes = await showOpenDialogSafe({
       title: 'Select Encrypted Backup (.mmb.enc)',
       filters: [{ name: 'Encrypted YOU Backup (.mmb.enc)', extensions: ['enc'] }],
       properties: ['openFile'],
     });
     if (openRes.canceled || openRes.filePaths.length === 0) return { canceled: true };
 
-    const saveRes = await dialog.showSaveDialog(mainWindow ?? undefined!, {
+    const saveRes = await showSaveDialogSafe({
       title: 'Save Decrypted .mmb Database As',
       defaultPath: path.join(app.getPath('documents'), 'restored-you.mmb'),
       filters: [{ name: 'YOU Mandala Database (.mmb)', extensions: ['mmb'] }],
@@ -642,6 +744,65 @@ function registerIpcHandlers(): void {
   ipcMain.handle('charts:delete', (_e, chartId: number) => {
     db.deleteChart(chartId);
     notifyAllWorkspaceChanged();
+  });
+
+  ipcMain.handle('charts:apply-template', (_e, chartId: number, templateId: string) => {
+    const tpl = STARTER_TEMPLATES.find((t) => t.id === templateId);
+    if (!tpl) return { ok: false, error: 'Starter blueprint not found.' };
+    try {
+      const today = formatDateISO();
+      const before = db.getChartBundle(chartId, today);
+      const existingFilled = before.cells.filter((c) => c.text.trim().length > 0).length;
+      if (existingFilled >= 2) {
+        db.createSnapshot(chartId, `Auto-Backup before "${tpl.name}"`, 'Saved automatically before applying starter blueprint.');
+      }
+
+      db.updateChart(chartId, {
+        title: tpl.title,
+        subtitle: tpl.subtitle,
+        year: new Date().getFullYear(),
+      });
+
+      const bundle = db.getChartBundle(chartId, today);
+      const core = bundle.cells.find((c) => c.type === 'core');
+      if (core) {
+        db.updateCell(core.id, { text: tpl.coreGoal });
+      }
+
+      tpl.pillars.forEach((p, idx) => {
+        const pb = PILLAR_BLOCKS[idx];
+        if (!pb) return;
+        const inner = bundle.cells.find((c) => c.grid_x === pb.innerX && c.grid_y === pb.innerY);
+        if (inner) {
+          db.updateCell(inner.id, { text: p.name });
+        }
+        db.bulkFillPillarActions(chartId, pb.blockX, pb.blockY, p.actions);
+        if (p.focusIndices.length > 0) {
+          const fresh = db.getChartBundle(chartId, today);
+          let slot = 0;
+          for (let ly = 0; ly < 3; ly++) {
+            for (let lx = 0; lx < 3; lx++) {
+              if (lx === 1 && ly === 1) continue;
+              if (p.focusIndices.includes(slot)) {
+                const cell = fresh.cells.find(
+                  (c) => c.grid_x === pb.blockX * 3 + lx && c.grid_y === pb.blockY * 3 + ly
+                );
+                if (cell) db.updateCell(cell.id, { is_active_focus: 1 });
+              }
+              slot++;
+            }
+          }
+        }
+      });
+
+      notifyAllWorkspaceChanged();
+      return { ok: true };
+    } catch (err: unknown) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to apply starter blueprint.',
+      };
+    }
   });
 
   // Cells
@@ -765,9 +926,21 @@ function registerIpcHandlers(): void {
     }
   });
 
+  // App metadata & cross-platform GitHub Releases update checker
+  ipcMain.handle('app:meta', () => ({
+    version: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    isPackaged: app.isPackaged,
+  }));
+
+  ipcMain.handle('app:check-updates', async () => {
+    return runUpdateCheckAndNotify(true);
+  });
+
   // Exports
   ipcMain.handle('export:svg', async (_e, svgMarkup: string, defaultName: string) => {
-    const res = await dialog.showSaveDialog(mainWindow ?? undefined!, {
+    const res = await showSaveDialogSafe({
       title: 'Export Vector Print (.svg)',
       defaultPath: path.join(app.getPath('desktop'), defaultName.endsWith('.svg') ? defaultName : `${defaultName}.svg`),
       filters: [{ name: 'Scalable Vector Graphics (.svg)', extensions: ['svg'] }],
@@ -782,7 +955,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('export:png', async (_e, dataUrl: string, defaultName: string) => {
-    const res = await dialog.showSaveDialog(mainWindow ?? undefined!, {
+    const res = await showSaveDialogSafe({
       title: 'Export Wallpaper / Image (.png)',
       defaultPath: path.join(app.getPath('desktop'), defaultName.endsWith('.png') ? defaultName : `${defaultName}.png`),
       filters: [{ name: 'PNG Image (.png)', extensions: ['png'] }],
@@ -805,7 +978,7 @@ function registerIpcHandlers(): void {
     const currentSettings = db.getSettings();
     const defaultDir = currentSettings.picturesDir || path.join(app.getPath('pictures'), 'YOU');
     fs.mkdirSync(defaultDir, { recursive: true });
-    const res = await dialog.showOpenDialog(mainWindow ?? undefined!, {
+    const res = await showOpenDialogSafe({
       title: 'Choose Folder for Saved Pictures (.png)',
       defaultPath: defaultDir,
       properties: ['openDirectory', 'createDirectory'],
@@ -836,7 +1009,15 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('app:reveal-path', (_e, targetPath: string) => {
     if (targetPath && fs.existsSync(targetPath)) {
-      shell.showItemInFolder(targetPath);
+      try {
+        if (fs.statSync(targetPath).isDirectory()) {
+          shell.openPath(targetPath);
+        } else {
+          shell.showItemInFolder(targetPath);
+        }
+      } catch {
+        shell.showItemInFolder(targetPath);
+      }
     }
   });
 
@@ -958,6 +1139,18 @@ if (!gotLock) {
         console.error('[YOU] second-instance open error:', err);
       }
     }
+    const deepLink = argv.find((arg) => arg.startsWith('youapp://'));
+    if (deepLink) {
+      try {
+        const parsed = new URL(deepLink);
+        const tab = parsed.searchParams.get('tab');
+        if (tab && mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('you:navigate-tab', tab);
+        }
+      } catch {
+        // ignore malformed URL
+      }
+    }
     showAndFocusWindow();
   });
 
@@ -973,7 +1166,8 @@ if (!gotLock) {
     scheduler = new ReminderScheduler(
       () => db,
       () => mainWindow,
-      () => showAndFocusWindow()
+      () => showAndFocusWindow(),
+      getResourcePath('icon.png')
     );
     scheduler.start();
 
@@ -995,6 +1189,11 @@ if (!gotLock) {
       registerMacWidgetExtension(appBundle).catch(() => {});
     }
 
+    // Quiet, non-intrusive background update check 8 seconds after startup
+    setTimeout(() => {
+      runUpdateCheckAndNotify(false).catch(() => {});
+    }, 8_000);
+
     app.on('activate', () => {
       showAndFocusWindow();
     });
@@ -1008,7 +1207,8 @@ if (!gotLock) {
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') {
+    const keepInTray = db ? db.getSettings().keepInTray : true;
+    if (process.platform !== 'darwin' && (!keepInTray || tray === null)) {
       app.quit();
     }
   });

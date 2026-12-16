@@ -3,7 +3,7 @@ import type { AppSettings, DayKey, PaperThemeId, Reminder } from '../shared/type
 import type { YouDatabase } from './database';
 
 export const MCP_SERVER_NAME = 'you-harada-mcp';
-export const MCP_SERVER_VERSION = '1.3.0';
+export const MCP_SERVER_VERSION = '1.4.0';
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'] as const;
 
 const VALID_THEMES: ReadonlySet<PaperThemeId> = new Set([

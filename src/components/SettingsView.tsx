@@ -30,13 +30,19 @@ import type {
   McpStatusInfo,
   PaperThemeId,
   RecentDatabaseEntry,
+  UpdateCheckResult,
   VoiceEngineId,
 } from '../../shared/types';
 import { PAPER_THEMES } from '../themes';
+import { FILE_MANAGER_NAME, IS_MAC, OS_FRIENDLY_NAME, TRAY_NAME } from '../utils/platform';
 
 interface SettingsViewProps {
   settings: AppSettings;
   dbInfo: DatabaseInfo | null;
+  appVersion: string;
+  updateInfo: UpdateCheckResult | null;
+  checkingUpdates: boolean;
+  onCheckForUpdates: () => Promise<void>;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onRefreshAll: () => Promise<void>;
   onNotifyToast: (msg: string, tone?: 'info' | 'success' | 'error') => void;
@@ -51,6 +57,10 @@ function formatBytes(bytes: number): string {
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   dbInfo,
+  appVersion,
+  updateInfo,
+  checkingUpdates,
+  onCheckForUpdates,
   onUpdateSettings,
   onRefreshAll,
   onNotifyToast,
@@ -471,7 +481,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 className="flex items-center gap-1.5 rounded-md border px-3.5 py-2 text-xs font-medium transition hover:opacity-85"
                 style={{ backgroundColor: 'var(--paper-bg)', borderColor: 'var(--rule-hairline)', color: 'var(--ink)' }}
               >
-                Reveal in Finder
+                Show in {FILE_MANAGER_NAME}
               </button>
             </div>
 
@@ -620,7 +630,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   className="rounded-md border px-3.5 py-2 text-xs font-medium transition hover:opacity-85"
                   style={{ backgroundColor: 'var(--paper-bg)', borderColor: 'var(--rule-hairline)', color: 'var(--ink)' }}
                 >
-                  Open in Finder
+                  Open in {FILE_MANAGER_NAME}
                 </button>
               )}
             </div>
@@ -844,8 +854,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     className="w-full rounded-md border px-3 py-2 text-xs outline-none"
                     style={{ backgroundColor: 'var(--paper-bg)', borderColor: 'var(--rule-hairline)', color: 'var(--ink)' }}
                   >
-                    <option value="auto">Auto (Whisper if key available, else macOS Native Speech)</option>
-                    <option value="macos">macOS Native Speech (Free, Built-in, Zero API Key)</option>
+                    <option value="auto">
+                      {IS_MAC
+                        ? 'Auto (Whisper if key available, else macOS Native Speech)'
+                        : 'Auto (OpenAI / Groq / Custom Whisper)'}
+                    </option>
+                    {IS_MAC && (
+                      <option value="macos">macOS Native Speech (Free, Built-in, Zero API Key)</option>
+                    )}
                     <option value="openai-whisper">OpenAI Whisper (whisper-1)</option>
                     <option value="groq-whisper">Groq Whisper (whisper-large-v3-turbo)</option>
                     <option value="custom-whisper">Custom / Local whisper.cpp Endpoint</option>
@@ -904,7 +920,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
 
               <p className="mt-2.5 text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                In <strong>Auto</strong> mode, YOU automatically uses Whisper when you have an OpenAI or Groq key—and seamlessly uses Apple’s built-in <strong>macOS Native Speech</strong> when you use NVIDIA NIM, Anthropic, Gemini, OpenRouter, or Ollama!
+                {IS_MAC ? (
+                  <>
+                    In <strong>Auto</strong> mode, YOU automatically uses Whisper when you have an OpenAI or Groq key—and seamlessly uses Apple’s built-in <strong>macOS Native Speech</strong> when you use NVIDIA NIM, Anthropic, Gemini, OpenRouter, or Ollama!
+                  </>
+                ) : (
+                  <>
+                    On <strong>{OS_FRIENDLY_NAME}</strong>, voice commands work with <strong>OpenAI Whisper</strong>, <strong>Groq Whisper</strong> (free tier), or a local <strong>whisper.cpp</strong> server.
+                  </>
+                )}
               </p>
             </div>
           </section>
@@ -1099,8 +1123,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </section>
 
-          {/* ABOUT, LICENSE & QUIET DONATION SUPPORT */}
-          <section className="paper-sheet rounded-[4px] p-6">
+          {/* ABOUT, CHECK FOR UPDATES, TRAY PREFERENCE & OPEN-SOURCE SUPPORT */}
+          <section className="paper-sheet rounded-[4px] p-6 space-y-5">
             <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
               <div className="flex items-center gap-3.5">
                 <img
@@ -1110,15 +1134,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
                 <div>
                   <h3 className="font-serif text-lg font-bold" style={{ color: 'var(--ink)' }}>
-                    YOU — Arrange Your Life <span className="font-mono text-xs font-normal opacity-60">v1.3.0</span>
+                    YOU — Arrange Your Life{' '}
+                    <span className="font-mono text-xs font-normal opacity-60">v{appVersion}</span>
                   </h3>
                   <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
-                    Free, open-source (GPLv3), local-first Harada Method studio. Your data stays in your own <code>.mmb</code> SQLite file forever.
+                    Free, open-source (GPLv3), local-first Harada Method studio for macOS, Windows & Linux.
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onCheckForUpdates}
+                  disabled={checkingUpdates}
+                  className="flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold transition hover:opacity-85 disabled:opacity-55"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    borderColor: 'var(--accent)',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  <RefreshCw size={13} className={checkingUpdates ? 'animate-spin' : ''} />
+                  {checkingUpdates ? 'Checking…' : 'Check for Updates'}
+                </button>
                 <button
                   onClick={() => window.you.openExternalUrl('https://github.com/sponsors/SiyabongaDlamini')}
                   className="flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition hover:opacity-85"
@@ -1136,6 +1175,111 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </span>
               </div>
             </div>
+
+            {/* Software Update Status Panel */}
+            {updateInfo && (
+              <div
+                className="rounded-md border p-3.5 text-xs"
+                style={{
+                  backgroundColor:
+                    updateInfo.status === 'update-available' ? 'var(--accent-soft)' : 'var(--paper-bg)',
+                  borderColor:
+                    updateInfo.status === 'update-available'
+                      ? 'var(--accent)'
+                      : updateInfo.status === 'error'
+                      ? 'var(--decay-ink)'
+                      : 'var(--rule-hairline)',
+                }}
+              >
+                {updateInfo.status === 'update-available' ? (
+                  <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <div className="font-semibold" style={{ color: 'var(--accent)' }}>
+                        New version available: YOU v{updateInfo.latestVersion} (you have v{updateInfo.currentVersion})
+                      </div>
+                      <p className="mt-0.5 text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
+                        {updateInfo.downloadFileName
+                          ? `Ready for ${OS_FRIENDLY_NAME}: ${updateInfo.downloadFileName}`
+                          : `Latest release ready for ${OS_FRIENDLY_NAME} on GitHub Releases.`}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => window.you.openExternalUrl(updateInfo.downloadUrl || updateInfo.releaseUrl)}
+                        className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition hover:opacity-90"
+                        style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-text)' }}
+                      >
+                        <Download size={12} />
+                        Download for {OS_FRIENDLY_NAME}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => window.you.openExternalUrl(updateInfo.releaseUrl)}
+                        className="rounded-md border px-2.5 py-1.5 text-xs font-medium transition hover:opacity-85"
+                        style={{
+                          backgroundColor: 'var(--paper-elevated)',
+                          borderColor: 'var(--rule-hairline)',
+                          color: 'var(--ink)',
+                        }}
+                      >
+                        Release Notes
+                      </button>
+                    </div>
+                  </div>
+                ) : updateInfo.status === 'up-to-date' ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 font-medium" style={{ color: 'var(--done-ink)' }}>
+                      <Check size={13} />
+                      You’re up to date! Running latest YOU v{updateInfo.currentVersion}.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => window.you.openExternalUrl(updateInfo.releaseUrl)}
+                      className="text-[11px] underline opacity-75 hover:opacity-100"
+                      style={{ color: 'var(--ink-secondary)' }}
+                    >
+                      View GitHub Releases
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2">
+                    <span style={{ color: 'var(--decay-ink)' }}>
+                      {updateInfo.error || 'Could not check for updates.'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => window.you.openExternalUrl(updateInfo.releaseUrl)}
+                      className="shrink-0 rounded border px-2.5 py-1 text-[11px] font-medium"
+                      style={{ borderColor: 'var(--rule-hairline)', color: 'var(--ink)' }}
+                    >
+                      Open Releases
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Background Tray Behavior Toggle (macOS, Windows & Linux) */}
+            <label
+              className="flex cursor-pointer items-center justify-between gap-3 border-t pt-4 text-xs"
+              style={{ borderColor: 'var(--rule-hairline)' }}
+            >
+              <div>
+                <div className="font-medium" style={{ color: 'var(--ink)' }}>
+                  Keep YOU resting in your {TRAY_NAME} when closing the window
+                </div>
+                <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                  Keeps scheduled reminders & your local MCP server running quietly in the background. Use Quit in the tray or File menu to exit completely.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.keepInTray}
+                onChange={(e) => onUpdateSettings({ keepInTray: e.target.checked })}
+                className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+              />
+            </label>
           </section>
         </div>
       </div>

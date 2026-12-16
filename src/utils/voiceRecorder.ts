@@ -92,7 +92,9 @@ export class VoiceRecorder {
     const perm = await window.you.requestMicrophoneAccess();
     if (!perm.granted) {
       throw new Error(
-        'Microphone access was denied. Enable Microphone for YOU in macOS System Settings > Privacy & Security.'
+        window.you.platform === 'darwin'
+          ? 'Microphone access was denied. Enable Microphone for YOU in macOS System Settings > Privacy & Security.'
+          : 'Microphone access was denied. Please enable microphone permissions for YOU in your system privacy settings.'
       );
     }
 

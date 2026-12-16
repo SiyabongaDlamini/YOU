@@ -870,13 +870,27 @@ export class YouDatabase {
     sound?: boolean;
     kind?: Reminder['kind'];
   }): Reminder {
-    const now = new Date().toISOString();
+    const nowDate = new Date();
+    const now = nowDate.toISOString();
     const daysCsv = (input.days && input.days.length > 0 ? input.days : ALL_DAYS).join(',');
+
+    // If user schedules a reminder whose time already passed earlier today (>1 min ago),
+    // mark today as accounted for so it starts cleanly tomorrow instead of firing immediately as "missed".
+    let initialLastFired: string | null = null;
+    const tm = input.time_hhmm.trim().match(/^([01]\d|2[0-3]):([0-5]\d)$/);
+    if (tm) {
+      const targetMins = Number.parseInt(tm[1], 10) * 60 + Number.parseInt(tm[2], 10);
+      const nowMins = nowDate.getHours() * 60 + nowDate.getMinutes();
+      if (nowMins - targetMins > 1) {
+        initialLastFired = formatDateISO(nowDate);
+      }
+    }
+
     const info = this.db
       .prepare(
         `
-        INSERT INTO reminders (chart_id, cell_id, title, body, time_hhmm, days_csv, enabled, sound, kind, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO reminders (chart_id, cell_id, title, body, time_hhmm, days_csv, enabled, sound, kind, last_fired_date, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `
       )
       .run(
@@ -889,6 +903,7 @@ export class YouDatabase {
         input.enabled === false ? 0 : 1,
         input.sound === false ? 0 : 1,
         input.kind ?? (input.cell_id ? 'habit' : 'custom'),
+        initialLastFired,
         now
       );
 
@@ -929,8 +944,19 @@ export class YouDatabase {
     const nextSound = patch.sound !== undefined ? (patch.sound ? 1 : 0) : existing.sound;
     const nextCellId = patch.cell_id !== undefined ? patch.cell_id : existing.cell_id;
     const nextKind = patch.kind !== undefined ? patch.kind : existing.kind;
-    // Reset last_fired_date if time changed so updated reminder can fire today
-    const nextLastFired = patch.time_hhmm && patch.time_hhmm !== existing.time_hhmm ? null : existing.last_fired_date;
+    // If time changed: allow future time today to fire, or skip already-passed time until tomorrow
+    let nextLastFired: string | null = existing.last_fired_date ?? null;
+    if (patch.time_hhmm && patch.time_hhmm !== existing.time_hhmm) {
+      const nowDate = new Date();
+      const tm = nextTime.trim().match(/^([01]\d|2[0-3]):([0-5]\d)$/);
+      if (tm) {
+        const targetMins = Number.parseInt(tm[1], 10) * 60 + Number.parseInt(tm[2], 10);
+        const nowMins = nowDate.getHours() * 60 + nowDate.getMinutes();
+        nextLastFired = nowMins - targetMins > 1 ? formatDateISO(nowDate) : null;
+      } else {
+        nextLastFired = null;
+      }
+    }
 
     this.db
       .prepare(

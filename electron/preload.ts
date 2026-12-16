@@ -1,7 +1,15 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { DatabaseInfo, ReminderNotificationEvent, YouApi } from '../shared/types';
+import type {
+  DatabaseInfo,
+  MissedReminderSummary,
+  ReminderNotificationEvent,
+  UpdateCheckResult,
+  YouApi,
+} from '../shared/types';
 
 const api: YouApi = {
+  platform: process.platform,
+
   // Database & .mmb file operations
   getDatabaseInfo: () => ipcRenderer.invoke('db:info'),
   getRecentDatabases: () => ipcRenderer.invoke('db:recent'),
@@ -20,6 +28,8 @@ const api: YouApi = {
   createChart: (params) => ipcRenderer.invoke('charts:create', params),
   updateChart: (chartId, params) => ipcRenderer.invoke('charts:update', chartId, params),
   deleteChart: (chartId) => ipcRenderer.invoke('charts:delete', chartId),
+  applyStarterTemplate: (chartId, templateId) =>
+    ipcRenderer.invoke('charts:apply-template', chartId, templateId),
 
   // Cells
   updateCell: (cellId, patch) => ipcRenderer.invoke('cells:update', cellId, patch),
@@ -79,6 +89,10 @@ const api: YouApi = {
   getMcpStatus: () => ipcRenderer.invoke('mcp:status'),
   installClaudeDesktopMcp: () => ipcRenderer.invoke('mcp:install-claude-desktop'),
 
+  // App Metadata & Updates
+  getAppMeta: () => ipcRenderer.invoke('app:meta'),
+  checkForUpdates: () => ipcRenderer.invoke('app:check-updates'),
+
   // External & Events
   openExternalUrl: (url) => ipcRenderer.invoke('app:open-external', url),
   onDatabaseSwitched: (cb) => {
@@ -95,6 +109,16 @@ const api: YouApi = {
     const handler = (_e: unknown, ev: ReminderNotificationEvent) => cb(ev);
     ipcRenderer.on('you:notification-clicked', handler);
     return () => ipcRenderer.removeListener('you:notification-clicked', handler);
+  },
+  onMissedReminders: (cb) => {
+    const handler = (_e: unknown, items: MissedReminderSummary[]) => cb(items);
+    ipcRenderer.on('you:missed-reminders', handler);
+    return () => ipcRenderer.removeListener('you:missed-reminders', handler);
+  },
+  onUpdateStatus: (cb) => {
+    const handler = (_e: unknown, result: UpdateCheckResult) => cb(result);
+    ipcRenderer.on('you:update-status', handler);
+    return () => ipcRenderer.removeListener('you:update-status', handler);
   },
   onNavigateTab: (cb) => {
     const handler = (_e: unknown, tab: string) => cb(tab);

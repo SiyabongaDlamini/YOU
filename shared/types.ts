@@ -249,7 +249,40 @@ export interface ReminderNotificationEvent {
   body: string;
 }
 
+export interface MissedReminderSummary {
+  id: number;
+  cellId: number | null;
+  kind: Reminder['kind'];
+  title: string;
+  time_hhmm: string;
+  body: string;
+}
+
+export interface UpdateCheckResult {
+  status: 'up-to-date' | 'update-available' | 'error';
+  currentVersion: string;
+  latestVersion: string;
+  releaseName: string;
+  releaseNotes: string;
+  releaseUrl: string;
+  downloadUrl: string;
+  downloadFileName: string;
+  publishedAt: string;
+  checkedAt: string;
+  error?: string;
+}
+
+export interface AppMetaInfo {
+  version: string;
+  platform: string;
+  arch: string;
+  isPackaged: boolean;
+}
+
 export interface YouApi {
+  // Platform info (darwin | win32 | linux)
+  platform: string;
+
   // Database & .mmb file operations
   getDatabaseInfo: () => Promise<DatabaseInfo>;
   getRecentDatabases: () => Promise<RecentDatabaseEntry[]>;
@@ -268,6 +301,7 @@ export interface YouApi {
   createChart: (params: { title: string; subtitle?: string; year?: number }) => Promise<Chart>;
   updateChart: (chartId: number, params: { title?: string; subtitle?: string; year?: number }) => Promise<Chart>;
   deleteChart: (chartId: number) => Promise<void>;
+  applyStarterTemplate: (chartId: number, templateId: string) => Promise<{ ok: boolean; error?: string }>;
 
   // Cells
   updateCell: (
@@ -364,10 +398,16 @@ export interface YouApi {
   getMcpStatus: () => Promise<McpStatusInfo>;
   installClaudeDesktopMcp: () => Promise<{ ok: boolean; configPath?: string; error?: string }>;
 
+  // App metadata & Updates (macOS, Windows, Linux)
+  getAppMeta: () => Promise<AppMetaInfo>;
+  checkForUpdates: () => Promise<UpdateCheckResult>;
+
   // External links & App events
   openExternalUrl: (url: string) => Promise<void>;
   onDatabaseSwitched: (cb: (info: DatabaseInfo) => void) => () => void;
   onWorkspaceUpdated: (cb: () => void) => () => void;
   onNotificationClicked: (cb: (event: ReminderNotificationEvent) => void) => () => void;
+  onMissedReminders: (cb: (items: MissedReminderSummary[]) => void) => () => void;
+  onUpdateStatus: (cb: (result: UpdateCheckResult) => void) => () => void;
   onNavigateTab: (cb: (tab: string) => void) => () => void;
 }
